@@ -387,6 +387,7 @@ function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tag
       refs.tags.push({ name: ref.slice(10), committedAt })
     }
   }
+  refs.branches.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name))
   return refs
 }
 

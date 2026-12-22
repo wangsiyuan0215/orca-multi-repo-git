@@ -373,6 +373,10 @@ textarea {
 .repo-body {
   --indent: 32px;
 }
+.pane.changes .repo-body,
+.pane.changes .repo-files {
+  padding-bottom: 6px;
+}
 .pane.branches .repo-body {
   --indent: 18px;
   --step: 12px;
@@ -391,18 +395,6 @@ textarea {
   font-size: 12px;
   flex: none;
 }
-.repo-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  padding-right: 8px;
-  flex: none;
-  max-width: 45%;
-  min-width: 0;
-  color: var(--orca-muted-foreground);
-  font-size: 12px;
-}
 .repo-branch > span:not(.sync-count) {
   min-width: 0;
   overflow: hidden;
@@ -413,9 +405,20 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
+  padding: 0 4px;
+  max-width: 45%;
   min-width: 0;
+  height: 18px;
+  border-radius: 4px;
   color: var(--orca-muted-foreground);
   font-size: 12px;
+  flex: none;
+}
+.repo-branch:hover,
+.repo-branch[aria-expanded='true'] {
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
 }
 .branch-repo .head-actions {
   display: none;
@@ -491,7 +494,7 @@ textarea {
   outline: 1px solid var(--orca-ring);
   outline-offset: -1px;
 }
-#menu {
+.menu {
   position: fixed;
   z-index: 30;
   min-width: 180px;
@@ -520,19 +523,26 @@ textarea {
   box-sizing: border-box;
 }
 .menu-item:hover:not([disabled]),
-.menu-item:focus-visible {
+.menu-item:focus-visible,
+.menu-item.open {
   background: var(--orca-accent);
   color: var(--orca-accent-foreground);
   outline: none;
+}
+.menu-item[aria-haspopup='menu'] svg:last-of-type {
+  margin-left: auto;
 }
 .menu-item[disabled] {
   opacity: 0.45;
   cursor: default;
 }
-.menu-item svg {
+.menu-item svg,
+.menu-check {
   width: 14px;
   height: 14px;
   flex: none;
+}
+.menu-item svg {
   stroke: currentColor;
   fill: none;
 }
@@ -540,6 +550,94 @@ textarea {
   height: 1px;
   margin: 4px 0;
   background: var(--orca-border, var(--orca-input));
+}
+.picker {
+  position: fixed;
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 8px));
+  max-height: min(360px, calc(100vh - 8px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--orca-border, var(--orca-input));
+  border-radius: var(--orca-radius, 6px);
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 6px 20px color-mix(in srgb, #000 18%, transparent);
+}
+.picker[hidden] {
+  display: none;
+}
+.picker-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--orca-input);
+  border-radius: 4px;
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font: inherit;
+  flex: none;
+}
+.picker-input:focus-visible {
+  outline: 1px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+.picker-list {
+  min-height: 0;
+  overflow: auto;
+}
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.picker-item:hover,
+.picker-item:focus-visible,
+.picker-item.active {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  outline: none;
+}
+.picker-item svg,
+.picker-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.picker-item svg {
+  stroke: currentColor;
+  fill: none;
+}
+.picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--orca-muted-foreground);
+  font-size: 11px;
+}
+.picker-item:hover .picker-meta,
+.picker-item:focus-visible .picker-meta,
+.picker-item.active .picker-meta {
+  color: inherit;
+}
+.picker-empty {
+  margin: 0;
+  padding: 8px;
+  color: var(--orca-muted-foreground);
 }
 .pane-note {
   margin-left: 6px;
@@ -665,6 +763,9 @@ textarea {
 }
 .repo-body::before {
   left: 26px;
+}
+.pane.changes .repo-body::before {
+  bottom: 6px;
 }
 .file-list::before {
   left: calc(var(--indent) + 12px);
@@ -823,7 +924,9 @@ textarea:focus {
 .twist.turn-close svg {
   animation: scm-turn-close 150ms ease-out;
 }
-#menu:not([hidden]) {
+#menu:not([hidden]),
+.menu,
+.picker:not([hidden]) {
   animation: scm-pop 120ms ease-out;
   transform-origin: top right;
 }

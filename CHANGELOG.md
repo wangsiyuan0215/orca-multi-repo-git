@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.1.0 — 2026-12-22
+
+### Features
+
+- Click a repo's branch name in Changes to search and check out a local or remote branch.
+- View & Sort on Changes: hide repositories, and sort that repo list by name, path, or status.
+- Cascading menus: opening a submenu keeps the parent menu visible.
+
+### Bug Fixes
+
+- File types the icon theme does not map (for example `.js`, `.css`, `.html`) get a type icon; unknown files still use the generic file icon.
+
+### Improvements
+
+- Each repo lists the current branch first, then other local branches by name.
+- Expanded change lists have a little extra space at the bottom inside the repo.
+
 ## 1.0.0 — 2026-12-22
 
 ### Features

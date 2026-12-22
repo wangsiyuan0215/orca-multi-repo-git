@@ -24,6 +24,10 @@ const ZH = {
   'No files': '没有文件',
   'List view': '以列表形式查看',
   'Tree view': '以树形式查看',
+  'View & Sort': '查看和排序',
+  'Sort by Name': '按名称排序',
+  'Sort by Path': '按路径排序',
+  'Sort by Status': '按状态排序',
   'Expand All': '全部展开',
   'Collapse All': '全部折叠',
   Refresh: '刷新',
@@ -44,6 +48,8 @@ const ZH = {
   Fetch: '抓取',
   Sync: '同步',
   'Checkout to…': '签出到…',
+  'Select a branch to checkout': '选择要签出的分支',
+  'No matching branches': '没有匹配的分支',
   'Stage All Changes': '暂存所有更改',
   'Discard All Changes': '放弃所有更改',
   'Push (force)': '推送（强制）',
@@ -131,7 +137,7 @@ const state = {
   details: {},
   commits: {},
   files: {},
-  ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280 },
+  ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, sortBy: 'path', hidden: {} },
   messages: {},
   generating: {},
   selected: '',
@@ -167,8 +173,9 @@ async function refresh(force) {
       render(force)
       return
     }
-    const only = snapshot.repos.length === 1 ? snapshot.repos[0] : null
-    const openPaths = snapshot.repos
+    const shown = shownRepos(snapshot)
+    const only = shown.length === 1 ? shown[0] : null
+    const openPaths = shown
       .filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
       .map((repo) => repo.path)
     await Promise.all(openPaths.map((path) => loadRepo(path)))
@@ -203,7 +210,9 @@ async function loadUi(workspaceId) {
     open: {},
     viewMode: state.uiChrome?.viewMode || 'list',
     tab: 'local',
-    branchesH: 280
+    branchesH: 280,
+    sortBy: 'path',
+    hidden: {}
   }
   if (!workspaceId) return
   const stored = await orca.storage.get(uiKey(workspaceId))
@@ -214,7 +223,9 @@ async function loadUi(workspaceId) {
       open: migrateOpen(stored.open && typeof stored.open === 'object' ? stored.open : {}),
       viewMode: stored.viewMode === 'tree' ? 'tree' : stored.viewMode === 'list' ? 'list' : state.ui.viewMode,
       tab: TABS.some((item) => item[0] === stored.tab) ? stored.tab : 'local',
-      branchesH: typeof stored.branchesH === 'number' ? stored.branchesH : 280
+      branchesH: typeof stored.branchesH === 'number' ? stored.branchesH : 280,
+      sortBy: stored.sortBy === 'name' || stored.sortBy === 'status' ? stored.sortBy : 'path',
+      hidden: stored.hidden && typeof stored.hidden === 'object' ? stored.hidden : {}
     }
   } else if (state.snapshot?.repos[0]) {
     state.ui.open['c:' + state.snapshot.repos[0].path] = true
@@ -417,6 +428,9 @@ function pane(key, title, snapshot, body) {
       spinBtn(t('Refresh'), () => refresh(true))
     )
     if (snapshot.repos.length === 1) actions.append(moreBtn(snapshot.repos[0]))
+    const viewBtn = iconBtn(chrome('ellipsis'), t('View & Sort'), () => openMenu(viewBtn, viewSortMenu(snapshot)))
+    viewBtn.setAttribute('aria-haspopup', 'menu')
+    actions.append(viewBtn)
   } else {
     if (state.ui.branches) {
       for (const [id, label, icon] of TABS) {
@@ -474,14 +488,57 @@ function sash() {
 }
 
 function sectionCount(snapshot) {
-  return snapshot.repos.reduce((sum, repo) => sum + repo.dirty, 0)
+  return shownRepos(snapshot).reduce((sum, repo) => sum + repo.dirty, 0)
+}
+
+function shownRepos(snapshot) {
+  const hidden = state.ui.hidden || {}
+  const mode = state.ui.sortBy || 'path'
+  return snapshot.repos
+    .filter((repo) => !hidden[repo.path])
+    .sort((a, b) => {
+      if (mode === 'status') return Number(b.dirty > 0) - Number(a.dirty > 0) || b.dirty - a.dirty || a.name.localeCompare(b.name)
+      if (mode === 'name') return a.name.localeCompare(b.name) || a.rel.localeCompare(b.rel)
+      return a.rel.localeCompare(b.rel) || a.name.localeCompare(b.name)
+    })
+}
+
+function viewSortMenu(snapshot) {
+  const sort = state.ui.sortBy || 'path'
+  const pick = (mode) => async () => {
+    state.ui.sortBy = mode
+    await saveUi()
+    render(true)
+  }
+  return [
+    {
+      label: t('Repositories'),
+      submenu: () =>
+        snapshot.repos.map((repo) => ({
+          label: repo.name,
+          checked: !state.ui.hidden?.[repo.path],
+          action: async () => {
+            state.ui.hidden = { ...(state.ui.hidden || {}) }
+            if (state.ui.hidden[repo.path]) delete state.ui.hidden[repo.path]
+            else state.ui.hidden[repo.path] = true
+            await saveUi()
+            render(true)
+          }
+        }))
+    },
+    '-',
+    { label: t('Sort by Name'), checked: sort === 'name', action: pick('name') },
+    { label: t('Sort by Path'), checked: sort === 'path', action: pick('path') },
+    { label: t('Sort by Status'), checked: sort === 'status', action: pick('status') }
+  ]
 }
 
 function renderChanges(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
+  const repos = shownRepos(snapshot)
   const single = snapshot.repos.length === 1
-  for (const repo of snapshot.repos) box.append(changeRepo(repo, single))
+  for (const repo of repos) box.append(changeRepo(repo, single))
   return box
 }
 
@@ -492,7 +549,7 @@ function changeRepo(repo, single) {
   if (!single) wrap.append(repoHead(repo, open, 'c'))
   if (!open) return wrap
   const body = document.createElement('div')
-  if (!single) body.className = 'repo-body'
+  body.className = single ? 'repo-files' : 'repo-body'
   enter(body, 'c:' + repo.path)
   body.append(commitBox(repo))
   const detail = state.details[repo.path]
@@ -527,14 +584,15 @@ function groupBlocks(files) {
 }
 
 function changesExpanded(snapshot) {
-  return snapshot.repos.length === 1 || snapshot.repos.every((repo) => isOpen('c', repo.path))
+  const repos = shownRepos(snapshot)
+  return repos.length === 1 || repos.every((repo) => isOpen('c', repo.path))
 }
 
 async function setChangesExpanded(snapshot, open) {
-  for (const repo of snapshot.repos) state.ui.open['c:' + repo.path] = open
+  for (const repo of shownRepos(snapshot)) state.ui.open['c:' + repo.path] = open
   render(true)
   saveUi()
-  const missing = open ? snapshot.repos.filter((repo) => !state.details[repo.path]) : []
+  const missing = open ? shownRepos(snapshot).filter((repo) => !state.details[repo.path]) : []
   if (!missing.length) return
   try {
     await Promise.all(missing.map((repo) => loadRepo(repo.path)))
@@ -561,20 +619,28 @@ function repoHead(repo, open, kind) {
     kindLabel.className = 'scm-kind'
     kindLabel.textContent = 'Git'
     toggleBtn.append(kindLabel)
-    const meta = document.createElement('span')
-    meta.className = 'repo-meta'
-    const branch = document.createElement('span')
+  }
+  toggleBtn.addEventListener('click', () => toggle(kind, repo.path))
+  head.append(toggleBtn)
+  if (kind === 'c') {
+    const branch = document.createElement('button')
+    branch.type = 'button'
     branch.className = 'repo-branch'
     branch.innerHTML = chrome('git-branch')
     const branchName = document.createElement('span')
     branchName.textContent = repo.branch + (repo.dirty ? '*' : '')
     branch.append(branchName)
     if (repo.ahead || repo.behind) branch.append(syncCounts(repo))
-    meta.append(branch)
-    toggleBtn.append(meta)
+    branch.setAttribute('aria-haspopup', 'listbox')
+    branch.setAttribute('aria-label', t('Checkout to…'))
+    bindTip(branch, t('Checkout to…'))
+    branch.addEventListener('click', (event) => {
+      event.stopPropagation()
+      if (!picker.hidden && pickerRepo?.path === repo.path) closePicker()
+      else void openBranchPicker(repo, branch)
+    })
+    head.append(branch)
   }
-  toggleBtn.addEventListener('click', () => toggle(kind, repo.path))
-  head.append(toggleBtn)
   const actions = document.createElement('div')
   actions.className = 'head-actions'
   if (kind === 'c') {
@@ -738,7 +804,7 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   open.type = 'button'
   open.className = 'grow'
   const parts = splitPath(file.path)
-  const icon = iconSpan('file-icon' + (file.icon?.lucide ? ' lucide' : ''), file.icon?.svg || state.uiChrome?.file?.svg || chrome('folder'))
+  const icon = iconSpan('file-icon' + (file.icon?.lucide ? ' lucide' : ''), file.icon?.svg || state.uiChrome?.file?.svg || chrome('file'))
   const name = document.createElement('span')
   name.className = 'name'
   name.textContent = parts.name
@@ -772,7 +838,10 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
 function renderBranches(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
-  for (const repo of snapshot.repos) box.append(branchRepo(repo, snapshot.repos.length === 1))
+  const hidden = state.ui.hidden || {}
+  const repos = snapshot.repos.filter((repo) => !hidden[repo.path])
+  const single = snapshot.repos.length === 1
+  for (const repo of repos) box.append(branchRepo(repo, single))
   return box
 }
 
@@ -1040,7 +1109,7 @@ function bindTip(button, label) {
 }
 
 function showTip(anchor, label) {
-  if (!menu.hidden) return
+  if (!menu.hidden || !picker.hidden) return
   tip.hidden = false
   tip.textContent = label
   place(tip, anchor.getBoundingClientRect())
@@ -1151,13 +1220,42 @@ function fillCard(info, stash) {
 document.addEventListener('scroll', (event) => {
   hideTip()
   hideCard()
-  if (!menu.contains(event.target)) closeMenu(false)
+  if (!menuContains(event.target)) closeMenu(false)
+  if (!picker.hidden && !picker.contains(event.target)) closePicker()
 }, true)
 
 const menu = document.getElementById('menu')
+const picker = document.getElementById('picker')
+let pickerRepo = null
+let pickerAnchor = null
+let pickerQuery = ''
 let menuAnchor = null
 let menuBox = null
 let menuAnswer = null
+let flyouts = []
+let hoverTimer = 0
+let submenuSeq = 0
+
+function menuContains(node) {
+  return menu.contains(node) || flyouts.some((fly) => fly.el.contains(node))
+}
+
+function menuDepth(host) {
+  if (host === menu) return 0
+  return flyouts.findIndex((fly) => fly.el === host) + 1
+}
+
+function closeFlyouts(keep) {
+  submenuSeq++
+  clearTimeout(hoverTimer)
+  hoverTimer = 0
+  while (flyouts.length > keep) {
+    const fly = flyouts.pop()
+    fly.from.classList.remove('open')
+    fly.from.setAttribute('aria-expanded', 'false')
+    fly.el.remove()
+  }
+}
 
 function moreBtn(repo) {
   const button = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(button, repoMenu(repo)))
@@ -1304,7 +1402,7 @@ function askText(label, value, optional) {
       closeMenu(true)
       resolve(input.value.trim())
     })
-    showMenu([caption, input])
+    showMenu(menu, [caption, input])
     menuAnswer = resolve
     input.focus()
     input.select()
@@ -1325,6 +1423,110 @@ async function checkoutMenu(repo) {
   return items.length ? items : [{ label: t('No branches yet'), disabled: true }]
 }
 
+function pickerRows(detail) {
+  const query = pickerQuery.trim().toLowerCase()
+  const rows = [
+    ...detail.branches.map((branch) => ({ name: branch.name, kind: 'local', current: branch.current, committedAt: branch.committedAt })),
+    ...detail.remotes.map((ref) => ({ name: ref.name, kind: 'remote', current: false, committedAt: ref.committedAt }))
+  ]
+  return query ? rows.filter((row) => row.name.toLowerCase().includes(query)) : rows
+}
+
+function fillPicker() {
+  const detail = state.details[pickerRepo.path]
+  const list = picker.querySelector('.picker-list')
+  const rows = pickerRows(detail)
+  list.replaceChildren()
+  if (!rows.length) {
+    const emptyRow = document.createElement('p')
+    emptyRow.className = 'picker-empty'
+    emptyRow.textContent = t(detail.branches.length || detail.remotes.length ? 'No matching branches' : 'No branches yet')
+    list.append(emptyRow)
+    return
+  }
+  for (const row of rows) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'picker-item' + (row.current ? ' active' : '')
+    button.setAttribute('role', 'option')
+    button.setAttribute('aria-selected', String(!!row.current))
+    if (row.current) button.insertAdjacentHTML('beforeend', chrome('check'))
+    else {
+      const pad = document.createElement('span')
+      pad.className = 'picker-check'
+      button.append(pad)
+    }
+    button.insertAdjacentHTML('beforeend', chrome(row.kind === 'remote' ? 'cloud' : 'git-branch'))
+    const name = document.createElement('span')
+    name.className = 'picker-name'
+    name.textContent = row.name
+    button.append(name)
+    const meta = document.createElement('span')
+    meta.className = 'picker-meta'
+    meta.textContent = (row.committedAt ? ago(row.committedAt) + ' · ' : '') + t(row.kind === 'remote' ? 'Remote' : 'Local')
+    button.append(meta)
+    button.addEventListener('click', () => {
+      const repo = pickerRepo
+      closePicker()
+      if (!row.current) void run(repo.path, 'scm.checkout', { path: repo.path, branch: row.name, kind: row.kind })
+    })
+    list.append(button)
+  }
+}
+
+function placePicker() {
+  const box = pickerAnchor.getBoundingClientRect()
+  const width = picker.offsetWidth
+  const height = picker.offsetHeight
+  const left = Math.max(4, Math.min(box.right - width, window.innerWidth - width - 4))
+  let top = box.bottom + 4
+  if (top + height > window.innerHeight - 4) top = Math.max(4, box.top - height - 4)
+  picker.style.left = left + 'px'
+  picker.style.top = top + 'px'
+}
+
+async function openBranchPicker(repo, anchor) {
+  closeMenu(false)
+  pickerRepo = repo
+  pickerAnchor = anchor
+  pickerQuery = ''
+  try {
+    if (!state.details[repo.path]) await loadRepo(repo.path)
+  } catch (error) {
+    state.error = error.message || String(error)
+    return render(true)
+  }
+  if (pickerRepo !== repo) return
+  const input = document.createElement('input')
+  input.className = 'picker-input'
+  input.placeholder = t('Select a branch to checkout')
+  input.setAttribute('aria-label', t('Select a branch to checkout'))
+  input.addEventListener('input', () => {
+    pickerQuery = input.value
+    fillPicker()
+    placePicker()
+  })
+  const list = document.createElement('div')
+  list.className = 'picker-list'
+  list.setAttribute('role', 'listbox')
+  picker.replaceChildren(input, list)
+  picker.hidden = false
+  anchor.setAttribute('aria-expanded', 'true')
+  fillPicker()
+  placePicker()
+  input.focus()
+}
+
+function closePicker() {
+  if (picker.hidden) return
+  picker.hidden = true
+  picker.replaceChildren()
+  pickerAnchor?.setAttribute('aria-expanded', 'false')
+  pickerRepo = null
+  pickerAnchor = null
+  pickerQuery = ''
+}
+
 function openMenu(anchor, items, box = anchor.getBoundingClientRect()) {
   menuAnchor = anchor
   menuBox = box
@@ -1332,20 +1534,78 @@ function openMenu(anchor, items, box = anchor.getBoundingClientRect()) {
 }
 
 function showItems(items) {
-  showMenu(items.map((item) => menuEntry(items, item)))
+  fillMenu(menu, items)
   menu.querySelector('button:not([disabled])')?.focus()
 }
 
-function showMenu(nodes) {
-  hideTip()
-  menuAnswer?.(null)
-  menuAnswer = null
-  menu.replaceChildren(...nodes)
-  menu.hidden = false
-  place(menu, menuBox)
+function fillMenu(host, items) {
+  showMenu(host, items.map((item) => menuEntry(host, item)))
 }
 
-function menuEntry(items, item) {
+function showMenu(host, nodes) {
+  hideTip()
+  if (host === menu) {
+    submenuSeq++
+    closeFlyouts(0)
+    menuAnswer?.(null)
+    menuAnswer = null
+  }
+  host.replaceChildren(...nodes)
+  host.hidden = false
+  if (host === menu) place(menu, menuBox)
+}
+
+function placeFlyout(el, button) {
+  const parent = button.closest('.menu').getBoundingClientRect()
+  const item = button.getBoundingClientRect()
+  const width = el.offsetWidth
+  const height = el.offsetHeight
+  let left = parent.right - 2
+  if (left + width > window.innerWidth - 4) left = parent.left - width + 2
+  left = Math.max(4, Math.min(left, window.innerWidth - width - 4))
+  let top = item.top - 4
+  if (top + height > window.innerHeight - 4) top = Math.max(4, window.innerHeight - height - 4)
+  el.style.left = left + 'px'
+  el.style.top = top + 'px'
+}
+
+async function openSubmenu(button, item, host, focusChild) {
+  const keep = menuDepth(host)
+  if (flyouts[keep]?.from === button) {
+    if (focusChild) flyouts[keep].el.querySelector('button:not([disabled])')?.focus()
+    return
+  }
+  const seq = ++submenuSeq
+  let children
+  try {
+    children = await item.submenu()
+  } catch (error) {
+    if (seq !== submenuSeq) return
+    state.error = error.message || String(error)
+    closeMenu(false)
+    return render(true)
+  }
+  if (seq !== submenuSeq || menu.hidden || !button.isConnected) return
+  if (!focusChild && !button.matches(':hover') && document.activeElement !== button) return
+  closeFlyouts(keep)
+  const el = document.createElement('div')
+  el.className = 'menu'
+  el.setAttribute('role', 'menu')
+  el.addEventListener('mouseenter', () => {
+    clearTimeout(hoverTimer)
+    hoverTimer = 0
+  })
+  bindMenu(el)
+  document.body.append(el)
+  fillMenu(el, children)
+  placeFlyout(el, button)
+  button.classList.add('open')
+  button.setAttribute('aria-expanded', 'true')
+  flyouts.push({ el, from: button })
+  if (focusChild) el.querySelector('button:not([disabled])')?.focus()
+}
+
+function menuEntry(host, item) {
   if (item === '-') {
     const sep = document.createElement('div')
     sep.className = 'menu-sep'
@@ -1357,25 +1617,34 @@ function menuEntry(items, item) {
   button.className = 'menu-item'
   button.setAttribute('role', 'menuitem')
   button.disabled = !!item.disabled
+  if (item.checked !== undefined) {
+    if (item.checked) button.insertAdjacentHTML('beforeend', chrome('check'))
+    else {
+      const pad = document.createElement('span')
+      pad.className = 'menu-check'
+      button.append(pad)
+    }
+  }
   if (item.icon) button.insertAdjacentHTML('beforeend', chrome(item.icon))
   button.append(text(item.label))
   if (item.submenu) {
     button.setAttribute('aria-haspopup', 'menu')
+    button.setAttribute('aria-expanded', 'false')
     button.insertAdjacentHTML('beforeend', chrome('chevron-right'))
+    button.addEventListener('mouseenter', () => {
+      clearTimeout(hoverTimer)
+      if (flyouts[menuDepth(host)]?.from === button) return
+      hoverTimer = setTimeout(() => void openSubmenu(button, item, host, false), 80)
+    })
+  } else {
+    button.addEventListener('mouseenter', () => {
+      clearTimeout(hoverTimer)
+      hoverTimer = setTimeout(() => closeFlyouts(menuDepth(host)), 80)
+    })
   }
   button.addEventListener('click', async (event) => {
     event.stopPropagation()
-    if (item.back) return showItems(item.back)
-    if (item.submenu) {
-      try {
-        const children = await item.submenu()
-        return showItems([{ label: item.label, icon: 'chevron-left', back: items }, '-', ...children])
-      } catch (error) {
-        state.error = error.message || String(error)
-        closeMenu(false)
-        return render(true)
-      }
-    }
+    if (item.submenu) return openSubmenu(button, item, host, true)
     closeMenu(false)
     await item.action()
   })
@@ -1383,6 +1652,8 @@ function menuEntry(items, item) {
 }
 
 function closeMenu(restoreFocus) {
+  submenuSeq++
+  closeFlyouts(0)
   if (menu.hidden) return
   menu.hidden = true
   menu.replaceChildren()
@@ -1391,16 +1662,46 @@ function closeMenu(restoreFocus) {
   if (restoreFocus && menuAnchor?.isConnected) menuAnchor.focus()
 }
 
+function bindMenu(el) {
+  el.addEventListener('keydown', (event) => {
+    const buttons = [...el.querySelectorAll('button:not([disabled])')]
+    const index = buttons.indexOf(document.activeElement)
+    if (event.key === 'ArrowDown') buttons[(index + 1) % buttons.length]?.focus()
+    else if (event.key === 'ArrowUp') buttons[(index - 1 + buttons.length) % buttons.length]?.focus()
+    else if (event.key === 'ArrowRight') {
+      const sub = buttons[index]
+      if (sub?.getAttribute('aria-haspopup') === 'menu') sub.click()
+      else return
+    } else if (event.key === 'ArrowLeft') {
+      const at = flyouts.findIndex((fly) => fly.el === el)
+      if (at < 0) return
+      const from = flyouts[at].from
+      closeFlyouts(at)
+      from.focus()
+    } else if (event.key === 'Escape') closeMenu(true)
+    else return
+    event.preventDefault()
+  })
+}
+
 document.addEventListener('mousedown', (event) => {
-  if (!menu.contains(event.target)) closeMenu(false)
+  if (!menuContains(event.target)) closeMenu(false)
+  if (!picker.hidden && !picker.contains(event.target) && !pickerAnchor?.contains(event.target)) closePicker()
 })
-window.addEventListener('blur', () => closeMenu(false))
-menu.addEventListener('keydown', (event) => {
-  const buttons = [...menu.querySelectorAll('button:not([disabled])')]
+window.addEventListener('blur', () => {
+  closeMenu(false)
+  closePicker()
+})
+bindMenu(menu)
+picker.addEventListener('keydown', (event) => {
+  const buttons = [...picker.querySelectorAll('.picker-item')]
   const index = buttons.indexOf(document.activeElement)
-  if (event.key === 'ArrowDown') buttons[(index + 1) % buttons.length]?.focus()
-  else if (event.key === 'ArrowUp') buttons[(index - 1 + buttons.length) % buttons.length]?.focus()
-  else if (event.key === 'Escape') closeMenu(true)
+  if (event.key === 'Escape') closePicker()
+  else if (event.key === 'ArrowDown') (buttons[index + 1] || buttons[0])?.focus()
+  else if (event.key === 'ArrowUp') (buttons[index - 1] || buttons[buttons.length - 1] || picker.querySelector('.picker-input'))?.focus()
+  else if (event.key === 'Enter' && document.activeElement?.classList.contains('picker-input')) {
+    ;(buttons.find((button) => button.getAttribute('aria-selected') !== 'true') || buttons[0])?.click()
+  }
   else return
   event.preventDefault()
 })

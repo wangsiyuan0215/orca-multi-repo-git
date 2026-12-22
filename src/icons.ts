@@ -348,6 +348,7 @@ export function chromeIcons(): Record<string, string> {
       'sparkles',
       'list',
       'list-tree',
+      'file',
       'folder',
       'folder-open',
       'folder-git-2',
@@ -378,11 +379,17 @@ export function resolveFileIcon(path: string): FileIcon {
   return cachedIcon('f:' + basenameOf(path).toLowerCase(), () => {
     const theme = loadTheme()
     if (theme) {
-      const rel = themeFile(theme, path) ?? theme.icons.file
+      const rel = themeFile(theme, path)
       const svg = rel ? readThemeSvg(theme.root, rel) : null
       if (svg) return { svg, lucide: false }
     }
-    return { svg: lucideSvg(defaultFileIcon(path)), lucide: true }
+    const lucide = defaultFileIcon(path)
+    if (lucide !== 'file') return { svg: lucideSvg(lucide), lucide: true }
+    if (theme?.icons.file) {
+      const svg = readThemeSvg(theme.root, theme.icons.file)
+      if (svg) return { svg, lucide: false }
+    }
+    return { svg: lucideSvg('file'), lucide: true }
   })
 }
 
@@ -481,7 +488,7 @@ function themeFile(theme: Theme, path: string): string | undefined {
     const ext = parts.slice(i).join('.')
     if (theme.fileExtensions[ext]) return theme.fileExtensions[ext]
   }
-  return theme.icons.file
+  return undefined
 }
 
 function themeFolder(theme: Theme, path: string, open: boolean): string | undefined {

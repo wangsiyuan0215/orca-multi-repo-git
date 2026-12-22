@@ -93,9 +93,15 @@ test('switches branches', () => {
   try {
     initRepo(root)
     git(root, ['switch', '-c', 'topic'])
+    git(root, ['branch', 'zeta'])
+    git(root, ['branch', 'alpha'])
     checkoutBranch(root, 'main')
     const detail = readRepo(root)
     assert.equal(detail.branches.find((branch) => branch.current)?.name, 'main')
+    assert.deepEqual(
+      detail.branches.map((branch) => branch.name),
+      ['main', 'alpha', 'topic', 'zeta']
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
