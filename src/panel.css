@@ -306,6 +306,12 @@ textarea:focus-visible {
   background: var(--orca-muted);
   color: var(--orca-foreground);
 }
+.repo-error-tag {
+  margin-left: 6px;
+  color: var(--orca-destructive);
+  font-size: 11px;
+  flex: none;
+}
 .commit-box {
   position: relative;
   padding: 4px 8px 8px calc(var(--indent) + 8px);

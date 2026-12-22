@@ -24,6 +24,7 @@ export type ScmRepoSummary = {
   dirty: number
   token: string
   refsToken: string
+  error?: string
 }
 
 export type ScmBranch = {

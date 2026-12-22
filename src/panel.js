@@ -107,6 +107,7 @@ const ZH = {
   Cancel: '取消',
   Confirm: '确认',
   OK: '确定',
+  Unavailable: '不可用',
   'Message (⌘↵ to commit on "{0}")': '消息（⌘↵ 在“{0}”上提交）',
   'Commit message for {0}': '{0} 的提交消息',
   'Generate commit message for {0}': '为 {0} 生成提交消息',
@@ -149,6 +150,7 @@ const state = {
   details: {},
   commits: {},
   files: {},
+  repoErrors: {},
   refTokens: {},
   ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, sortBy: 'path', hidden: {} },
   messages: {},
@@ -211,6 +213,7 @@ async function doRefresh(force, token) {
       state.details = {}
       state.commits = {}
       state.files = {}
+      state.repoErrors = {}
       state.refTokens = {}
       cardCache = {}
     }
@@ -226,9 +229,18 @@ async function doRefresh(force, token) {
     const openRepos = shown.filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
     await Promise.all(
       openRepos.map(async (repo) => {
+        if (repo.error) {
+          state.repoErrors[repo.path] = repo.error
+          return
+        }
         const cached = state.details[repo.path]
         if (!force && cached && cached.token === repo.token && cached.refsToken === repo.refsToken) return
-        await loadRepo(repo.path, token)
+        try {
+          await loadRepo(repo.path, token)
+          if (token === refreshSeq) state.repoErrors[repo.path] = ''
+        } catch (error) {
+          if (token === refreshSeq) state.repoErrors[repo.path] = error.message || String(error)
+        }
       })
     )
     if (token !== refreshSeq) return
@@ -281,6 +293,7 @@ function trackRepoTokens(snapshot) {
     if (known.has(path)) continue
     delete state.refTokens[path]
     delete state.details[path]
+    delete state.repoErrors[path]
   }
 }
 
@@ -350,7 +363,10 @@ async function toggle(kind, path) {
 
 async function loadRepo(path, token = refreshSeq) {
   const detail = await orca.plugin.request('scm.repo', { path })
-  if (token === refreshSeq) state.details[path] = detail
+  if (token === refreshSeq) {
+    state.details[path] = detail
+    state.repoErrors[path] = ''
+  }
   return detail
 }
 
@@ -404,6 +420,7 @@ async function run(path, name, input, timeoutMs) {
   render(true)
   try {
     state.details[path] = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
+    state.repoErrors[path] = ''
     state.snapshot = await orca.plugin.request('scm.snapshot')
     trackRepoTokens(state.snapshot)
     state.error = ''
@@ -636,8 +653,14 @@ function changeRepo(repo, single) {
   const body = document.createElement('div')
   body.className = single ? 'repo-files' : 'repo-body'
   enter(body, 'c:' + repo.path)
-  body.append(commitBox(repo))
+  const error = repo.error || state.repoErrors[repo.path]
+  if (error) {
+    body.append(empty(t(error)))
+    wrap.append(body)
+    return wrap
+  }
   const detail = state.details[repo.path]
+  body.append(commitBox(repo))
   if (!detail) body.append(empty(t('Loading files…')))
   else if (detail.files.length === 0) {
     if (repo.dirty) body.append(empty(t('No changes')))
@@ -699,6 +722,14 @@ function repoHead(repo, open, kind) {
   name.className = 'repo-name'
   name.textContent = repo.name
   toggleBtn.append(twist(open, kind + ':' + repo.path), iconSpan('repo-icon', chrome('folder-git-2')), name)
+  const repoError = repo.error || state.repoErrors[repo.path]
+  if (repoError) {
+    const flag = document.createElement('span')
+    flag.className = 'repo-error-tag'
+    flag.textContent = t('Unavailable')
+    flag.title = repoError
+    toggleBtn.append(flag)
+  }
   if (kind === 'c') {
     const kindLabel = document.createElement('span')
     kindLabel.className = 'scm-kind'
@@ -942,8 +973,10 @@ function branchRepo(repo, single) {
   const body = document.createElement('div')
   body.className = 'repo-body'
   enter(body, 'b:' + repo.path)
+  const error = repo.error || state.repoErrors[repo.path]
   const detail = state.details[repo.path]
-  if (!detail) body.append(empty(t('Loading branches…')))
+  if (error) body.append(empty(t(error)))
+  else if (!detail) body.append(empty(t('Loading branches…')))
   else {
     const refs = refsFor(detail, state.ui.tab)
     if (!refs.length) body.append(empty(emptyTab()))

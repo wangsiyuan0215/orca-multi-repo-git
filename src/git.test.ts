@@ -212,6 +212,24 @@ test('reads a linked worktree whose .git is a file', () => {
   }
 })
 
+test('reports a broken repo error without hiding other repos', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-err-'))
+  const broken = mkdtempSync(join(tmpdir(), 'scm-err-bad-'))
+  try {
+    initRepo(root)
+    mkdirSync(join(broken, '.git'), { recursive: true })
+    const summaries = await summarizeRepos(root, [root, broken])
+    const bad = summaries.find((repo) => repo.path === broken)
+    assert.equal(bad?.branch, '?')
+    assert.equal(typeof bad?.error, 'string')
+    assert.equal((bad?.error ?? '').length > 0, true)
+    assert.equal(summaries.find((repo) => repo.path === root)?.error, undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(broken, { recursive: true, force: true })
+  }
+})
+
 test('reads the branch of a repo with no commits yet', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-unborn-'))
   try {

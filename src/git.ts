@@ -84,8 +84,18 @@ export async function summarizeRepos(workspacePath: string, repoPaths: string[])
         token: status.token,
         refsToken: readRefsToken(path)
       }
-    } catch {
-      return { ...base, branch: '?', upstream: null, ahead: 0, behind: 0, dirty: 0, token: '', refsToken: '' }
+    } catch (error) {
+      return {
+        ...base,
+        branch: '?',
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        dirty: 0,
+        token: '',
+        refsToken: '',
+        error: errorMessage(error)
+      }
     }
   })
 }
@@ -551,6 +561,10 @@ function parsePorcelain(records: string[]): ScmFile[] {
     if (y !== ' ' && y !== '?') files.push({ path, group: 'changes', label: y === '?' ? 'U' : y })
   }
   return files
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 function splitZ(raw: string): string[] {
