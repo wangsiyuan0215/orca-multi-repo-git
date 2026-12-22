@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "multi-repo-git",
   "name": "Multi-Repo Git",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel.",
   "engines": {
     "orca": ">=1.4.291"

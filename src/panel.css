@@ -639,6 +639,86 @@ textarea {
   padding: 8px;
   color: var(--orca-muted-foreground);
 }
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: color-mix(in srgb, var(--orca-foreground) 28%, transparent);
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm-box {
+  width: min(248px, 100%);
+  box-sizing: border-box;
+  padding: 12px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--orca-border, var(--orca-input)) 70%, transparent);
+  border-radius: 14px;
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 20%, transparent);
+}
+.confirm-icon {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0 0 8px;
+  color: color-mix(in srgb, var(--orca-destructive) 42%, var(--orca-muted-foreground));
+}
+.confirm-icon svg {
+  width: 32px;
+  height: 32px;
+  stroke: currentColor;
+  fill: none;
+}
+.confirm-icon svg > path:first-child {
+  fill: currentColor;
+}
+.confirm-icon svg > path:nth-child(n + 2) {
+  fill: none;
+  stroke: var(--orca-popover);
+  stroke-width: 2.4;
+}
+.confirm-text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+.confirm-actions button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.confirm-cancel {
+  background: var(--orca-muted);
+  color: var(--orca-foreground);
+}
+.confirm-cancel:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+}
+.confirm-ok {
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
+.confirm-ok:hover {
+  filter: brightness(1.06);
+}
 .pane-note {
   margin-left: 6px;
   font-weight: 400;
@@ -929,6 +1009,12 @@ textarea:focus {
 .picker:not([hidden]) {
   animation: scm-pop 120ms ease-out;
   transform-origin: top right;
+}
+.confirm:not([hidden]) {
+  animation: scm-fade 120ms ease-out;
+}
+.confirm:not([hidden]) .confirm-box {
+  animation: scm-pop 140ms ease-out;
 }
 #tip:not([hidden]) {
   animation: scm-fade 120ms ease-out;

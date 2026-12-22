@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.1 — 2026-12-22
+
+### Features
+
+- Confirmations appear in the panel for dangerous actions: discard, delete untracked files, merge, rebase, reset, revert, detached checkout, delete branch or tag, and stash apply, pop, or drop.
+
+### Bug Fixes
+
+- Discard works again. Tracked files are restored; untracked files are deleted. Both still use the undo icon; the confirmation copy distinguishes discard from delete.
+
+### Improvements
+
+- The confirmation dialog is a compact card with a warning icon, Cancel, and Confirm.
+
 ## 1.1.0 — 2026-12-22
 
 ### Features

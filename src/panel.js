@@ -65,20 +65,23 @@ const ZH = {
   'Change Upstream…': '更改上游…',
   'Upstream branch': '上游分支',
   'Merge Branch into Current Branch': '将分支合并到当前分支',
+  'Merge {0} into the current branch?': '将 {0} 合并到当前分支？',
   'Rebase Current Branch onto Branch': '将当前分支变基到此分支',
+  'Apply {0}?': '应用 {0}？',
+  'Pop {0}? The stash will be applied and dropped.': '弹出 {0}？储藏会被应用并删除。',
   'Reset Current Branch to Tip': '将当前分支重置到此处',
   'Reset the current branch to {0}? Working tree changes are kept.': '将当前分支重置到 {0}？工作区更改会保留。',
   'Rename Branch…': '重命名分支…',
   'Branch name': '分支名称',
   'Delete Branch': '删除分支',
-  'Delete branch {0}?': '删除分支 {0}？',
+  'Delete branch {0}? This cannot be undone.': '删除分支 {0}？此操作无法撤销。',
   'Delete Tag': '删除标签',
-  'Delete tag {0}?': '删除标签 {0}？',
+  'Delete tag {0}? This cannot be undone.': '删除标签 {0}？此操作无法撤销。',
   'Create Branch…': '创建分支…',
   'New branch name': '新分支名称',
   'Create Tag…': '创建标签…',
   'Revert Commit…': '还原提交…',
-  'Revert commit {0}?': '还原提交 {0}？',
+  'Revert commit {0}? A new commit will undo those changes.': '还原提交 {0}？将创建一个新提交来撤销这些改动。',
   'Reset Current Branch to Here…': '将当前分支重置到此处…',
   'Rebase Current Branch onto Here…': '将当前分支变基到此处…',
   'Rebase the current branch onto {0}?': '将当前分支变基到 {0}？',
@@ -92,9 +95,18 @@ const ZH = {
   'Invalid stash.': '无效的储藏。',
   'Stage {0}': '暂存 {0}',
   'Unstage {0}': '取消暂存 {0}',
-  'Discard {0}': '放弃 {0}',
-  'Discard changes in {0}? This cannot be undone.': '放弃 {0} 中的更改？此操作无法撤销。',
+  'Discard Changes': '撤回改动',
+  'Discard {0}': '撤回 {0} 的改动',
+  'Delete File': '删除文件',
+  'Delete {0}': '删除 {0}',
+  'Discard changes in {0}? This cannot be undone.': '撤回 {0} 的改动？此操作无法撤销。',
+  'Delete {0}? This cannot be undone.': '删除 {0}？此操作无法撤销。',
   'Discard all changes? This cannot be undone.': '放弃所有更改？此操作无法撤销。',
+  'Delete all untracked files? This cannot be undone.': '删除所有未跟踪文件？此操作无法撤销。',
+  'Discard changes and delete untracked files? This cannot be undone.': '撤回改动并删除未跟踪文件？此操作无法撤销。',
+  Cancel: '取消',
+  Confirm: '确认',
+  OK: '确定',
   'Message (⌘↵ to commit on "{0}")': '消息（⌘↵ 在“{0}”上提交）',
   'Commit message for {0}': '{0} 的提交消息',
   'Generate commit message for {0}': '为 {0} 生成提交消息',
@@ -147,14 +159,16 @@ const state = {
 
 const app = document.getElementById('app')
 const errorEl = document.getElementById('error')
+const confirmEl = document.getElementById('confirm')
+let confirmAnswer = null
 
 orca.plugin.on('scm.changed', () => refresh(true))
 orca.on('workspace.changed', () => refresh(true))
 setInterval(() => {
-  if (!state.busy && !document.hidden) void refresh(false)
+  if (!state.busy && !document.hidden && confirmEl.hidden) void refresh(false)
 }, POLL_MS)
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !state.busy) void refresh(false)
+  if (!document.hidden && !state.busy && confirmEl.hidden) void refresh(false)
 })
 void refresh(true)
 
@@ -824,7 +838,10 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   if (actions) {
     const rowActions = document.createElement('div')
     rowActions.className = 'row-actions'
-    rowActions.append(iconBtn(chrome('undo-2'), t('Discard {0}', file.path), () => discardFile(repo, file)))
+    const untracked = file.group === 'untracked'
+    rowActions.append(
+      iconBtn(chrome('undo-2'), t(untracked ? 'Delete {0}' : 'Discard {0}', file.path), () => discardFile(repo, file))
+    )
     if (file.group === 'staged') {
       rowActions.append(iconBtn(chrome('minus'), t('Unstage {0}', file.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: file.path })))
     } else {
@@ -1055,12 +1072,24 @@ async function stageAll(repo, files) {
 }
 
 async function discardFile(repo, file) {
-  if (!confirm(t('Discard changes in {0}? This cannot be undone.', file.path))) return
+  const untracked = file.group === 'untracked'
+  const ok = await askConfirm(
+    t(untracked ? 'Delete {0}? This cannot be undone.' : 'Discard changes in {0}? This cannot be undone.', file.path),
+    t(untracked ? 'Delete File' : 'Discard Changes')
+  )
+  if (!ok) return
   await run(repo.path, 'scm.discard', { path: repo.path, file: file.path, group: file.group })
 }
 
 async function discardAll(repo, files) {
-  if (!confirm(t('Discard all changes? This cannot be undone.'))) return
+  const untracked = files.some((file) => file.group === 'untracked')
+  const changed = files.some((file) => file.group !== 'untracked')
+  const message = untracked && changed
+    ? 'Discard changes and delete untracked files? This cannot be undone.'
+    : untracked
+      ? 'Delete all untracked files? This cannot be undone.'
+      : 'Discard all changes? This cannot be undone.'
+  if (!(await askConfirm(t(message), t(untracked && !changed ? 'Delete File' : 'Discard Changes')))) return
   await run(repo.path, 'scm.discardAll', {
     path: repo.path,
     files: files.map((file) => ({ path: file.path, group: file.group }))
@@ -1109,7 +1138,7 @@ function bindTip(button, label) {
 }
 
 function showTip(anchor, label) {
-  if (!menu.hidden || !picker.hidden) return
+  if (!menu.hidden || !picker.hidden || !confirmEl.hidden) return
   tip.hidden = false
   tip.textContent = label
   place(tip, anchor.getBoundingClientRect())
@@ -1272,7 +1301,7 @@ function openContextMenu(event, anchor, items) {
 
 function gitOp(repo, op, extra, warning) {
   return async () => {
-    if (warning && !confirm(warning)) return
+    if (warning && !(await askConfirm(warning, t('Confirm')))) return
     await run(repo.path, 'scm.op', { path: repo.path, op, ...extra }, 120000)
   }
 }
@@ -1320,8 +1349,8 @@ async function stashMenu(repo) {
 
 function stashActions(repo, ref) {
   return [
-    { label: t('Apply Stash'), action: gitOp(repo, 'stashApply', { ref }) },
-    { label: t('Pop Stash'), action: gitOp(repo, 'stashPop', { ref }) },
+    { label: t('Apply Stash'), action: gitOp(repo, 'stashApply', { ref }, t('Apply {0}?', ref)) },
+    { label: t('Pop Stash'), action: gitOp(repo, 'stashPop', { ref }, t('Pop {0}? The stash will be applied and dropped.', ref)) },
     { label: t('Drop Stash'), action: gitOp(repo, 'stashDrop', { ref }, t('Drop {0}? This cannot be undone.', ref)) }
   ]
 }
@@ -1338,13 +1367,13 @@ function refMenu(repo, item) {
     { label: t('Fetch'), action: () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000) },
     local && { label: t('Change Upstream…'), action: askOp(repo, 'setUpstream', t('Upstream branch'), item.upstream || 'origin/' + ref, { ref }) },
     '-',
-    other && { label: t('Merge Branch into Current Branch'), action: gitOp(repo, 'merge', { ref }) },
-    other && { label: t('Rebase Current Branch onto Branch'), action: gitOp(repo, 'rebase', { ref }) },
+    other && { label: t('Merge Branch into Current Branch'), action: gitOp(repo, 'merge', { ref }, t('Merge {0} into the current branch?', ref)) },
+    other && { label: t('Rebase Current Branch onto Branch'), action: gitOp(repo, 'rebase', { ref }, t('Rebase the current branch onto {0}?', ref)) },
     other && { label: t('Reset Current Branch to Tip'), action: gitOp(repo, 'reset', { ref }, t('Reset the current branch to {0}? Working tree changes are kept.', ref)) },
     '-',
     local && { label: t('Rename Branch…'), action: askOp(repo, 'renameBranch', t('Branch name'), ref, { ref }) },
-    local && other && { label: t('Delete Branch'), action: gitOp(repo, 'deleteBranch', { ref }, t('Delete branch {0}?', ref)) },
-    item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}?', ref)) },
+    local && other && { label: t('Delete Branch'), action: gitOp(repo, 'deleteBranch', { ref }, t('Delete branch {0}? This cannot be undone.', ref)) },
+    item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}? This cannot be undone.', ref)) },
     '-',
     { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
     item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) }
@@ -1357,13 +1386,13 @@ function commitMenu(repo, commit) {
   const ref = commit.hash
   const short = ref.slice(0, 7)
   return [
-    { label: t('Revert Commit…'), action: gitOp(repo, 'revert', { ref }, t('Revert commit {0}?', short)) },
+    { label: t('Revert Commit…'), action: gitOp(repo, 'revert', { ref }, t('Revert commit {0}? A new commit will undo those changes.', short)) },
     { label: t('Reset Current Branch to Here…'), action: gitOp(repo, 'reset', { ref }, t('Reset the current branch to {0}? Working tree changes are kept.', short)) },
     { label: t('Rebase Current Branch onto Here…'), action: gitOp(repo, 'rebase', { ref }, t('Rebase the current branch onto {0}?', short)) },
     {
       label: t('Checkout Commit…'),
       action: async () => {
-        if (!confirm(t('Check out {0}? HEAD will be detached.', short))) return
+        if (!(await askConfirm(t('Check out {0}? HEAD will be detached.', short), t('Confirm')))) return
         await run(repo.path, 'scm.checkout', { path: repo.path, branch: ref, kind: 'tag' })
       }
     },
@@ -1384,6 +1413,54 @@ async function savePatch(repo, hash) {
     state.error = error.message || String(error)
     render(true)
   }
+}
+
+function askConfirm(message, okLabel) {
+  return new Promise((resolve) => {
+    closeMenu(false)
+    closePicker()
+    confirmAnswer?.(false)
+    const box = document.createElement('div')
+    box.className = 'confirm-box'
+    box.setAttribute('role', 'alertdialog')
+    box.setAttribute('aria-modal', 'true')
+    const icon = document.createElement('span')
+    icon.className = 'confirm-icon'
+    icon.innerHTML = chrome('triangle-alert')
+    icon.setAttribute('aria-hidden', 'true')
+    const text = document.createElement('p')
+    text.className = 'confirm-text'
+    text.id = 'confirm-text'
+    text.textContent = message
+    box.setAttribute('aria-labelledby', 'confirm-text')
+    const actions = document.createElement('div')
+    actions.className = 'confirm-actions'
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.className = 'confirm-cancel'
+    cancel.textContent = t('Cancel')
+    const ok = document.createElement('button')
+    ok.type = 'button'
+    ok.className = 'confirm-ok'
+    ok.textContent = okLabel || t('Confirm')
+    cancel.addEventListener('click', () => closeConfirm(false))
+    ok.addEventListener('click', () => closeConfirm(true))
+    actions.append(cancel, ok)
+    box.append(icon, text, actions)
+    confirmEl.replaceChildren(box)
+    confirmEl.hidden = false
+    confirmAnswer = resolve
+    cancel.focus()
+  })
+}
+
+function closeConfirm(ok) {
+  if (confirmEl.hidden) return
+  confirmEl.hidden = true
+  confirmEl.replaceChildren()
+  const resolve = confirmAnswer
+  confirmAnswer = null
+  resolve?.(!!ok)
 }
 
 function askText(label, value, optional) {
@@ -1693,6 +1770,15 @@ window.addEventListener('blur', () => {
   closePicker()
 })
 bindMenu(menu)
+confirmEl.addEventListener('mousedown', (event) => {
+  if (event.target === confirmEl) closeConfirm(false)
+})
+confirmEl.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeConfirm(false)
+  else if (event.key === 'Enter' && document.activeElement?.classList.contains('confirm-ok')) closeConfirm(true)
+  else return
+  event.preventDefault()
+})
 picker.addEventListener('keydown', (event) => {
   const buttons = [...picker.querySelectorAll('.picker-item')]
   const index = buttons.indexOf(document.activeElement)

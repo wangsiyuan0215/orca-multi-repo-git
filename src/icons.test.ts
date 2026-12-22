@@ -6,6 +6,7 @@ test('returns chrome icons and a file icon svg', () => {
   assert.equal(chrome['refresh-cw']?.includes('<svg'), true)
   assert.equal(chrome['folder-git-2']?.includes('<svg'), true)
   assert.equal(chrome['undo-2']?.includes('<svg'), true)
+  assert.equal(chrome['triangle-alert']?.includes('<svg'), true)
   assert.equal(chrome.file?.includes('<svg'), true)
   assert.equal(resolveFileIcon('README.md').svg.includes('<svg'), true)
 })

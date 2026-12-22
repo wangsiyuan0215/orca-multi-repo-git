@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -167,6 +167,10 @@ test('stages and discards working tree files', () => {
     stageFiles(root, ['notes.txt'])
     assert.equal(readRepo(root).files.some((file) => file.path === 'notes.txt' && file.group === 'staged'), true)
     discardFile(root, 'notes.txt', 'staged')
+    assert.equal(readRepo(root).files.length, 0)
+    writeFileSync(join(root, 'gone.txt'), 'x\n')
+    discardFile(root, 'gone.txt', 'untracked')
+    assert.equal(existsSync(join(root, 'gone.txt')), false)
     assert.equal(readRepo(root).files.length, 0)
   } finally {
     rmSync(root, { recursive: true, force: true })

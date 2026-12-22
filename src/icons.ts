@@ -312,7 +312,8 @@ const LUCIDE: Record<string, string> = {
   "chevrons-down-up": "<path d=\"m7 20 5-5 5 5\"/><path d=\"m7 4 5 5 5-5\"/>",
   "chevrons-up-down": "<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>",
   "chevron-left": "<path d=\"m15 18-6-6 6-6\"/>",
-  "square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>"
+  "square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
+  "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>"
 }
 
 const COMPOUND_EXT = ['tar.bz2', 'tar.gz', 'tar.xz']
@@ -365,7 +366,8 @@ export function chromeIcons(): Record<string, string> {
       'chevrons-down-up',
       'chevrons-up-down',
       'chevron-left',
-      'square'
+      'square',
+      'triangle-alert'
     ].map((name) => [name, lucideSvg(name)])
   )
 }
