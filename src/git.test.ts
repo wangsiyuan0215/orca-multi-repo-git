@@ -10,6 +10,7 @@ import {
   COMMIT_PAGE,
   findRepos,
   isInside,
+  pushRepo,
   readCommitFiles,
   readCommits,
   readCommitInfo,
@@ -202,6 +203,25 @@ test('detects and aborts a conflicting rebase', () => {
     assert.equal(detail.operation, null)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('publishes an unpublished branch and reports the push remote', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-publish-'))
+  const bare = mkdtempSync(join(tmpdir(), 'scm-publish-bare-'))
+  try {
+    initRepo(root)
+    git(bare, ['init', '--bare'])
+    git(root, ['remote', 'add', 'origin', bare])
+    pushRepo(root)
+    const summary = (await summarizeRepos(root, [root]))[0]
+    assert.equal(summary?.upstream, 'origin/main')
+    const main = readRepo(root).branches.find((branch) => branch.name === 'main')
+    assert.equal(main?.upstream, 'origin/main')
+    assert.equal(main?.pushRemote, 'origin')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bare, { recursive: true, force: true })
   }
 })
 

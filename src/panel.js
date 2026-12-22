@@ -862,7 +862,8 @@ function primaryKey(repo) {
   if (repo.behind) return 'pull'
   if (repo.ahead) return 'push'
   if (!repo.upstream && repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
-    if ((detail?.remotes?.length ?? 0) > 0) return 'publish'
+    const current = detail?.branches?.find((branch) => branch.current)
+    if (current?.pushRemote || (detail?.remotes?.length ?? 0) > 0) return 'publish'
   }
   return ''
 }

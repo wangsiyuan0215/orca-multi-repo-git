@@ -36,6 +36,8 @@ export type ScmBranch = {
   ahead: number
   behind: number
   committedAt: number | null
+  pushRemote?: string | null
+  pushRef?: string | null
 }
 
 export type ScmRef = {

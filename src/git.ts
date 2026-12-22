@@ -216,14 +216,29 @@ export function fetchRepo(repo: string): void {
 }
 
 export function pushRepo(repo: string, branch?: string): void {
-  if (!branch) {
+  const status = readStatus(repo)
+  const target = branch || status.branch
+  if (!branch && (status.upstream || status.branch === 'HEAD')) {
     git(repo, ['push'], PULL_TIMEOUT_MS)
     return
   }
-  safeRef(branch)
-  const current = readStatus(repo).branch
-  if (branch === current) git(repo, ['push'], PULL_TIMEOUT_MS)
-  else git(repo, ['push', remoteName(repo), branch], PULL_TIMEOUT_MS)
+  safeRef(target)
+  if (target === status.branch && status.upstream) {
+    git(repo, ['push'], PULL_TIMEOUT_MS)
+    return
+  }
+  const remote = pushRemoteFor(repo, target)
+  if (target === status.branch) git(repo, ['push', '-u', remote, target], PULL_TIMEOUT_MS)
+  else git(repo, ['push', remote, target], PULL_TIMEOUT_MS)
+}
+
+function pushRemoteFor(repo: string, branch: string): string {
+  const atom = gitAllowDiff(repo, ['for-each-ref', `refs/heads/${branch}`, '--format=%(push:remotename)']).trim()
+  if (atom) return atom
+  const configured =
+    gitAllowDiff(repo, ['config', '--get', `branch.${branch}.pushRemote`]).trim() ||
+    gitAllowDiff(repo, ['config', '--get', 'remote.pushDefault']).trim()
+  return configured || remoteName(repo)
 }
 
 export function syncRepo(repo: string): void {
@@ -426,17 +441,25 @@ function parseStatus(raw: string, repo = ''): Status {
 function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tags: ScmRef[] } {
   const raw = git(repo, [
     'for-each-ref',
-    '--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:unix)',
+    '--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:unix)%09%(push:remotename)%09%(push:remoteref)',
     'refs/heads',
     'refs/remotes',
     'refs/tags'
   ])
   const refs = { branches: [] as ScmBranch[], remotes: [] as ScmRef[], tags: [] as ScmRef[] }
   for (const line of raw.split('\n')) {
-    const [ref = '', head, upstream, track, date] = line.split('\t')
+    const [ref = '', head, upstream, track, date, pushRemote, pushRef] = line.split('\t')
     const committedAt = date ? Number(date) * 1000 : null
     if (ref.startsWith('refs/heads/')) {
-      refs.branches.push({ name: ref.slice(11), current: head === '*', upstream: upstream || null, ...parseTrack(track ?? ''), committedAt })
+      refs.branches.push({
+        name: ref.slice(11),
+        current: head === '*',
+        upstream: upstream || null,
+        ...parseTrack(track ?? ''),
+        committedAt,
+        pushRemote: pushRemote || null,
+        pushRef: pushRef || null
+      })
     } else if (ref.startsWith('refs/remotes/') && !ref.endsWith('/HEAD')) {
       refs.remotes.push({ name: ref.slice(13), committedAt })
     } else if (ref.startsWith('refs/tags/')) {
