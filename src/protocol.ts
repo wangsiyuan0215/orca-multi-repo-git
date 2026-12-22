@@ -22,6 +22,8 @@ export type ScmRepoSummary = {
   ahead: number
   behind: number
   dirty: number
+  token: string
+  refsToken: string
 }
 
 export type ScmBranch = {
@@ -78,6 +80,8 @@ export type ScmSnapshot = {
 
 export type ScmRepoDetail = {
   path: string
+  token: string
+  refsToken: string
   files: ScmFile[]
   branches: ScmBranch[]
   remotes: ScmRef[]

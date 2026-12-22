@@ -149,6 +149,7 @@ const state = {
   details: {},
   commits: {},
   files: {},
+  refTokens: {},
   ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, sortBy: 'path', hidden: {} },
   messages: {},
   generating: {},
@@ -207,8 +208,14 @@ async function doRefresh(force, token) {
     if (workspaceChanged) {
       await loadUi(snapshot.workspaceId)
       if (token !== refreshSeq) return
+      state.details = {}
+      state.commits = {}
+      state.files = {}
+      state.refTokens = {}
+      cardCache = {}
     }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
+    trackRepoTokens(snapshot)
     if (snapshot.unsupported) {
       state.details = {}
       render(force)
@@ -216,10 +223,14 @@ async function doRefresh(force, token) {
     }
     const shown = shownRepos(snapshot)
     const only = shown.length === 1 ? shown[0] : null
-    const openPaths = shown
-      .filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
-      .map((repo) => repo.path)
-    await Promise.all(openPaths.map((path) => loadRepo(path, token)))
+    const openRepos = shown.filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
+    await Promise.all(
+      openRepos.map(async (repo) => {
+        const cached = state.details[repo.path]
+        if (!force && cached && cached.token === repo.token && cached.refsToken === repo.refsToken) return
+        await loadRepo(repo.path, token)
+      })
+    )
     if (token !== refreshSeq) return
     const known = new Set(snapshot.repos.map((repo) => repo.path))
     await Promise.all(
@@ -235,11 +246,12 @@ async function doRefresh(force, token) {
     await Promise.all(
       Object.keys(state.ui.open)
         .filter((key) => state.ui.open[key] && key.startsWith('k:') && known.has(splitKey(key.slice(2))[0]))
-        .map((key) =>
-          loadCommitFiles(key.slice(2), token).catch(() => {
+        .map((key) => {
+          if (state.files[key.slice(2)]) return Promise.resolve()
+          return loadCommitFiles(key.slice(2), token).catch(() => {
             if (token === refreshSeq) state.ui.open[key] = false
           })
-        )
+        })
     )
     if (token !== refreshSeq) return
     state.error = ''
@@ -250,6 +262,25 @@ async function doRefresh(force, token) {
       setBusy(false)
       render(force)
     }
+  }
+}
+
+function trackRepoTokens(snapshot) {
+  const known = new Set()
+  for (const repo of snapshot.repos) {
+    known.add(repo.path)
+    const previous = state.refTokens[repo.path]
+    if (previous !== undefined && previous !== repo.refsToken) {
+      for (const key of Object.keys(state.commits)) if (key.startsWith(repo.path + '|')) delete state.commits[key]
+      for (const key of Object.keys(state.files)) if (key.startsWith(repo.path + '|')) delete state.files[key]
+      for (const key of Object.keys(cardCache)) if (key.startsWith(repo.path + '|')) delete cardCache[key]
+    }
+    state.refTokens[repo.path] = repo.refsToken
+  }
+  for (const path of Object.keys(state.refTokens)) {
+    if (known.has(path)) continue
+    delete state.refTokens[path]
+    delete state.details[path]
   }
 }
 
@@ -306,8 +337,9 @@ async function toggle(kind, path) {
   if (kind !== 'g' && state.ui.open[key]) {
     try {
       if (kind === 'r') await loadCommits(path)
-      else if (kind === 'k') await loadCommitFiles(path)
-      else await loadRepo(path)
+      else if (kind === 'k') {
+        if (!state.files[path]) await loadCommitFiles(path)
+      } else await loadRepo(path)
       state.error = ''
     } catch (error) {
       state.error = error.message || String(error)
@@ -373,9 +405,7 @@ async function run(path, name, input, timeoutMs) {
   try {
     state.details[path] = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
     state.snapshot = await orca.plugin.request('scm.snapshot')
-    state.commits = {}
-    state.files = {}
-    cardCache = {}
+    trackRepoTokens(state.snapshot)
     state.error = ''
   } catch (error) {
     state.error = error.message || String(error)

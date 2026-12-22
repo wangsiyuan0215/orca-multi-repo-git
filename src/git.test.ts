@@ -177,6 +177,41 @@ test('stages and discards working tree files', () => {
   }
 })
 
+test('tracks change and ref tokens', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-token-'))
+  try {
+    initRepo(root)
+    const initial = readRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    const dirty = readRepo(root)
+    assert.notEqual(dirty.token, initial.token)
+    assert.equal(dirty.refsToken, initial.refsToken)
+    commitRepo(root, 'change readme')
+    const committed = readRepo(root)
+    assert.equal(committed.files.length, 0)
+    assert.notEqual(committed.refsToken, dirty.refsToken)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reads a linked worktree whose .git is a file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-wt-'))
+  const parent = mkdtempSync(join(tmpdir(), 'scm-wt-parent-'))
+  try {
+    initRepo(root)
+    const wt = join(parent, 'wt')
+    git(root, ['worktree', 'add', '-b', 'wt-branch', wt])
+    writeFileSync(join(wt, 'README.md'), 'worktree change\n')
+    const detail = readRepo(wt)
+    assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'changes'), true)
+    assert.equal(detail.branches.find((branch) => branch.current)?.name, 'wt-branch')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(parent, { recursive: true, force: true })
+  }
+})
+
 test('reads the branch of a repo with no commits yet', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-unborn-'))
   try {

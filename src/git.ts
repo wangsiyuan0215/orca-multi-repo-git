@@ -1,7 +1,8 @@
 // Local git only. Callers pass absolute repo paths that the worker has already
 // checked against the current workspace scan.
 import { execFile, spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
@@ -72,18 +73,30 @@ export async function summarizeRepos(workspacePath: string, repoPaths: string[])
       parentRel: parent ? relative(workspacePath, parent) || '.' : null
     }
     try {
-      const { files, ...status } = parseStatus(await gitAsync(path, STATUS_ARGS))
-      return { ...base, ...status, dirty: files.length }
+      const status = parseStatus(await gitAsync(path, STATUS_ARGS), path)
+      return {
+        ...base,
+        branch: status.branch,
+        upstream: status.upstream,
+        ahead: status.ahead,
+        behind: status.behind,
+        dirty: status.files.length,
+        token: status.token,
+        refsToken: readRefsToken(path)
+      }
     } catch {
-      return { ...base, branch: '?', upstream: null, ahead: 0, behind: 0, dirty: 0 }
+      return { ...base, branch: '?', upstream: null, ahead: 0, behind: 0, dirty: 0, token: '', refsToken: '' }
     }
   })
 }
 
 export function readRepo(path: string): ScmRepoDetail {
+  const status = readStatus(path)
   return {
     path,
-    files: readStatus(path).files,
+    token: status.token,
+    refsToken: readRefsToken(path),
+    files: status.files,
     ...readRefs(path),
     stashes: readStashes(path)
   }
@@ -353,18 +366,19 @@ export function readCommitFiles(repo: string, hash: string): ScmFile[] {
     .filter((file) => file.path)
 }
 
-type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[] }
+type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[]; token: string }
 
 const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']
 
 function readStatus(repo: string): Status {
-  return parseStatus(git(repo, STATUS_ARGS))
+  return parseStatus(git(repo, STATUS_ARGS), repo)
 }
 
-function parseStatus(raw: string): Status {
+function parseStatus(raw: string, repo = ''): Status {
   const records = splitZ(raw)
   const header = records.shift() ?? '## HEAD'
-  return { ...parseBranchHeader(header), files: parsePorcelain(records) }
+  const parsed = { ...parseBranchHeader(header), files: parsePorcelain(records) }
+  return { ...parsed, token: repo ? readStatusToken(repo, raw, parsed.files) : '' }
 }
 
 function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tags: ScmRef[] } {
@@ -389,6 +403,77 @@ function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tag
   }
   refs.branches.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name))
   return refs
+}
+
+function gitDir(repo: string): string {
+  const dotGit = join(repo, '.git')
+  try {
+    const stat = lstatSync(dotGit)
+    if (stat.isDirectory()) return dotGit
+    if (stat.isFile()) {
+      const match = readFileSync(dotGit, 'utf8').match(/^gitdir:\s*(.+)$/m)
+      if (match?.[1]) return resolve(repo, match[1].trim())
+    }
+  } catch {
+    // fall through to the conventional path
+  }
+  return dotGit
+}
+
+function gitMetaDirs(repo: string): string[] {
+  const dir = gitDir(repo)
+  const dirs = [dir]
+  try {
+    const common = readFileSync(join(dir, 'commondir'), 'utf8').trim()
+    if (common) {
+      const resolved = resolve(dir, common)
+      if (resolved !== dir) dirs.push(resolved)
+    }
+  } catch {
+    // regular repositories have no commondir file
+  }
+  return dirs
+}
+
+function statKey(dir: string, name: string): string {
+  try {
+    const stat = lstatSync(join(dir, name))
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`
+  } catch {
+    return '-'
+  }
+}
+
+function readStatusToken(repo: string, raw: string, files: ScmFile[]): string {
+  const hash = createHash('sha256')
+  hash.update(repo)
+  hash.update('\0')
+  hash.update(raw)
+  for (const file of files) {
+    hash.update(`\0${file.group}:${file.path}:`)
+    try {
+      const abs = resolve(repo, file.path)
+      if (!isInside(repo, abs)) continue
+      const stat = lstatSync(abs)
+      hash.update(`${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`)
+    } catch {
+      hash.update('missing')
+    }
+  }
+  return hash.digest('hex').slice(0, 24)
+}
+
+function readRefsToken(repo: string): string {
+  const hash = createHash('sha256')
+  for (const dir of gitMetaDirs(repo)) {
+    for (const name of ['HEAD', 'packed-refs', 'logs/HEAD', 'refs/stash', 'FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD']) {
+      hash.update(`|${name}:${statKey(dir, name)}`)
+    }
+    for (const name of ['refs', 'refs/heads', 'refs/tags', 'refs/remotes']) {
+      hash.update(`|${name}:${statKey(dir, name)}`)
+    }
+  }
+  return hash.digest('hex').slice(0, 24)
 }
 
 function readStashes(repo: string): ScmStash[] {
