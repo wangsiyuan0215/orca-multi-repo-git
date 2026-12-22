@@ -27,6 +27,8 @@ export type ScmRepoSummary = {
   error?: string
 }
 
+export type ScmOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'am'
+
 export type ScmBranch = {
   name: string
   current: boolean
@@ -83,6 +85,7 @@ export type ScmRepoDetail = {
   path: string
   token: string
   refsToken: string
+  operation: ScmOperation | null
   files: ScmFile[]
   branches: ScmBranch[]
   remotes: ScmRef[]
@@ -118,6 +121,15 @@ export type GitOp =
   | 'stashDrop'
   | 'forcePush'
   | 'revert'
+  | 'abortMerge'
+  | 'continueRebase'
+  | 'abortRebase'
+  | 'continueCherryPick'
+  | 'abortCherryPick'
+  | 'continueRevert'
+  | 'abortRevert'
+  | 'continueAm'
+  | 'abortAm'
 
 declare module 'orca' {
   interface PluginRequests {

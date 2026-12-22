@@ -4,7 +4,7 @@ import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
+import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
 const GIT_TIMEOUT_MS = 30_000
 const PULL_TIMEOUT_MS = 110_000
@@ -121,6 +121,7 @@ export function readRepo(path: string): ScmRepoDetail {
     path,
     token: status.token,
     refsToken: readRefsToken(path),
+    operation: readOperation(path),
     files: status.files,
     ...readRefs(path),
     stashes: readStashes(path)
@@ -246,7 +247,16 @@ export const GIT_OPS: readonly GitOp[] = [
   'stashPop',
   'stashDrop',
   'forcePush',
-  'revert'
+  'revert',
+  'abortMerge',
+  'continueRebase',
+  'abortRebase',
+  'continueCherryPick',
+  'abortCherryPick',
+  'continueRevert',
+  'abortRevert',
+  'continueAm',
+  'abortAm'
 ]
 
 export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
@@ -258,6 +268,15 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
     git(repo, ['push', '--force-with-lease'], PULL_TIMEOUT_MS)
     return
   }
+  if (op === 'abortMerge') return void git(repo, ['merge', '--abort'])
+  if (op === 'abortRebase') return void git(repo, ['rebase', '--abort'])
+  if (op === 'continueRebase') return void git(repo, ['-c', 'core.editor=true', 'rebase', '--continue'])
+  if (op === 'abortCherryPick') return void git(repo, ['cherry-pick', '--abort'])
+  if (op === 'continueCherryPick') return void git(repo, ['-c', 'core.editor=true', 'cherry-pick', '--continue'])
+  if (op === 'abortRevert') return void git(repo, ['revert', '--abort'])
+  if (op === 'continueRevert') return void git(repo, ['-c', 'core.editor=true', 'revert', '--continue'])
+  if (op === 'abortAm') return void git(repo, ['am', '--abort'])
+  if (op === 'continueAm') return void git(repo, ['-c', 'core.editor=true', 'am', '--continue'])
   safeRef(ref)
   if (op === 'stashApply' || op === 'stashPop' || op === 'stashDrop') {
     if (!/^stash@\{\d+\}$/.test(ref)) throw new GitError('Invalid stash.')
@@ -426,6 +445,17 @@ function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tag
   }
   refs.branches.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name))
   return refs
+}
+
+function readOperation(repo: string): ScmOperation | null {
+  const dir = gitDir(repo)
+  const has = (...parts: string[]) => existsSync(join(dir, ...parts))
+  if (has('rebase-merge')) return 'rebase'
+  if (has('rebase-apply')) return has('rebase-apply', 'applying') ? 'am' : 'rebase'
+  if (has('MERGE_HEAD')) return 'merge'
+  if (has('CHERRY_PICK_HEAD')) return 'cherry-pick'
+  if (has('REVERT_HEAD')) return 'revert'
+  return null
 }
 
 function gitDir(repo: string): string {

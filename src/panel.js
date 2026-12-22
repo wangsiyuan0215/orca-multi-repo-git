@@ -111,6 +111,19 @@ const ZH = {
   'Pull Changes': '拉取更改',
   'Push Changes': '推送更改',
   'Publish Branch': '发布分支',
+  'Merge in progress': '合并进行中',
+  'Rebase in progress': '变基进行中',
+  'Cherry-pick in progress': '拣选提交进行中',
+  'Revert in progress': '还原提交进行中',
+  'Apply patch in progress': '应用补丁进行中',
+  'Continue': '继续',
+  'Abort': '中止',
+  'Abort merge?': '中止合并？',
+  'Abort rebase?': '中止变基？',
+  'Abort cherry-pick?': '中止拣选提交？',
+  'Abort revert?': '中止还原提交？',
+  'Abort apply?': '中止应用补丁？',
+  '{0} conflicts': '{0} 个冲突',
   'Message (⌘↵ to commit on "{0}")': '消息（⌘↵ 在“{0}”上提交）',
   'Commit message for {0}': '{0} 的提交消息',
   'Generate commit message for {0}': '为 {0} 生成提交消息',
@@ -705,6 +718,8 @@ function changeRepo(repo, single) {
     return wrap
   }
   const detail = state.details[repo.path]
+  const banner = detail?.operation ? operationBanner(repo, detail) : null
+  if (banner) body.append(banner)
   body.append(commitBox(repo))
   if (!detail) body.append(empty(t('Loading files…')))
   else if (detail.files.length === 0) {
@@ -841,6 +856,7 @@ function repoHead(repo, open, kind) {
 function primaryKey(repo) {
   if (repo.error || state.repoErrors[repo.path]) return ''
   const detail = state.details[repo.path]
+  if (detail?.operation || detail?.files?.some((file) => file.group === 'conflict')) return repo.dirty ? 'commit' : ''
   if (repo.dirty) return 'commit'
   if (repo.behind && repo.ahead) return 'sync'
   if (repo.behind) return 'pull'
@@ -903,6 +919,52 @@ function commitBox(repo) {
     action.addEventListener('click', () => commit(repo))
   }
   box.append(action)
+  return box
+}
+
+const OPERATION_INFO = {
+  merge: { label: 'Merge in progress', continueOp: null, abortOp: 'abortMerge', abortLabel: 'Abort merge?' },
+  rebase: { label: 'Rebase in progress', continueOp: 'continueRebase', abortOp: 'abortRebase', abortLabel: 'Abort rebase?' },
+  'cherry-pick': {
+    label: 'Cherry-pick in progress',
+    continueOp: 'continueCherryPick',
+    abortOp: 'abortCherryPick',
+    abortLabel: 'Abort cherry-pick?'
+  },
+  revert: { label: 'Revert in progress', continueOp: 'continueRevert', abortOp: 'abortRevert', abortLabel: 'Abort revert?' },
+  am: { label: 'Apply patch in progress', continueOp: 'continueAm', abortOp: 'abortAm', abortLabel: 'Abort apply?' }
+}
+
+function operationBanner(repo, detail) {
+  const info = OPERATION_INFO[detail.operation]
+  if (!info) return null
+  const box = document.createElement('div')
+  box.className = 'repo-banner'
+  const label = document.createElement('span')
+  label.className = 'grow'
+  const conflicts = detail.files.filter((file) => file.group === 'conflict').length
+  label.textContent = t(info.label) + (conflicts ? ' · ' + t('{0} conflicts', conflicts) : '')
+  box.append(label)
+  const actions = document.createElement('div')
+  actions.className = 'head-actions'
+  if (info.continueOp) {
+    const cont = document.createElement('button')
+    cont.type = 'button'
+    cont.className = 'banner-btn primary'
+    cont.textContent = t('Continue')
+    cont.addEventListener('click', () => run(repo.path, 'scm.op', { path: repo.path, op: info.continueOp }, 120000))
+    actions.append(cont)
+  }
+  const abort = document.createElement('button')
+  abort.type = 'button'
+  abort.className = 'banner-btn'
+  abort.textContent = t('Abort')
+  abort.addEventListener('click', async () => {
+    if (!(await askConfirm(t(info.abortLabel), t('Confirm')))) return
+    await run(repo.path, 'scm.op', { path: repo.path, op: info.abortOp }, 120000)
+  })
+  actions.append(abort)
+  box.append(actions)
   return box
 }
 

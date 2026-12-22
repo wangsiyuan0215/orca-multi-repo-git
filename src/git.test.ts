@@ -119,10 +119,15 @@ test('marks merge conflicts and keeps repo files inside the workspace', () => {
     git(root, ['commit', '-am', 'main'])
     const merge = spawnSync('git', ['merge', 'other'], { cwd: root, encoding: 'utf8' })
     assert.notEqual(merge.status, 0)
-    const detail = readRepo(root)
+    let detail = readRepo(root)
+    assert.equal(detail.operation, 'merge')
     assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'conflict' && file.label === 'C'), true)
     assert.equal(workspaceRelative(root, root, 'README.md'), 'README.md')
     assert.throws(() => safeRepoFile(root, '../secret'), /outside/)
+    runOp(root, 'abortMerge')
+    detail = readRepo(root)
+    assert.equal(detail.operation, null)
+    assert.equal(detail.files.some((file) => file.group === 'conflict'), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -172,6 +177,29 @@ test('stages and discards working tree files', () => {
     discardFile(root, 'gone.txt', 'untracked')
     assert.equal(existsSync(join(root, 'gone.txt')), false)
     assert.equal(readRepo(root).files.length, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('detects and aborts a conflicting rebase', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-rebase-'))
+  try {
+    initRepo(root)
+    git(root, ['switch', '-c', 'other'])
+    writeFileSync(join(root, 'README.md'), 'other\n')
+    git(root, ['commit', '-am', 'other'])
+    git(root, ['switch', 'main'])
+    writeFileSync(join(root, 'README.md'), 'main\n')
+    git(root, ['commit', '-am', 'main'])
+    const rebase = spawnSync('git', ['rebase', 'other'], { cwd: root, encoding: 'utf8' })
+    assert.notEqual(rebase.status, 0)
+    let detail = readRepo(root)
+    assert.equal(detail.operation, 'rebase')
+    assert.equal(detail.files.some((file) => file.group === 'conflict'), true)
+    runOp(root, 'abortRebase')
+    detail = readRepo(root)
+    assert.equal(detail.operation, null)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -227,6 +255,7 @@ test('reads a linked worktree whose .git is a file', () => {
     writeFileSync(join(wt, 'README.md'), 'worktree change\n')
     const detail = readRepo(wt)
     assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'changes'), true)
+    assert.equal(detail.operation, null)
     assert.equal(detail.branches.find((branch) => branch.current)?.name, 'wt-branch')
   } finally {
     rmSync(root, { recursive: true, force: true })

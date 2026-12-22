@@ -316,6 +316,30 @@ textarea:focus-visible {
   font-size: 11px;
   flex: none;
 }
+.repo-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px calc(var(--indent) + 8px);
+  background: color-mix(in srgb, var(--orca-destructive) 12%, transparent);
+  font-size: 12px;
+}
+.banner-btn {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  color: var(--orca-muted-foreground);
+  font-size: 11px;
+  flex: none;
+}
+.banner-btn:hover {
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+}
+.banner-btn.primary {
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
 .commit-box {
   position: relative;
   padding: 4px 8px 8px calc(var(--indent) + 8px);
