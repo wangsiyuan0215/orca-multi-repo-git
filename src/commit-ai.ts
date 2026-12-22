@@ -1,5 +1,6 @@
 // Generate a commit message with the same Source Control AI settings Orca uses.
 import { spawn, type ChildProcess } from 'node:child_process'
+import { accessSync, constants, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { readCommitDraft, GitError } from './git'
@@ -76,14 +77,24 @@ const running = new Map<string, ChildProcess>()
 export function stopCommitMessage(repo: string): boolean {
   const child = running.get(repo)
   if (!child) return false
-  child.kill('SIGTERM')
+  terminate(child)
   return true
+}
+
+function terminate(child: ChildProcess): void {
+  if (child.exitCode !== null) return
+  child.kill('SIGTERM')
+  const timer = setTimeout(() => {
+    if (child.exitCode === null) child.kill('SIGKILL')
+  }, 2000)
+  timer.unref?.()
 }
 
 async function runAgent(agentId: string, model: string, agentArgs: string, prompt: string, cwd: string, custom: string): Promise<string> {
   if (agentId === 'custom') {
-    if (!custom) throw new GitError('Custom commit-message command is empty.')
-    return spawnText(custom, [], cwd, prompt)
+    const [binary, ...args] = splitArgs(custom)
+    if (!binary) throw new GitError('Custom commit-message command is empty.')
+    return spawnText(binary, args, cwd, prompt)
   }
   const spec = agentSpec(agentId, model, agentArgs)
   if (!spec) throw new GitError(`Commit message AI agent "${agentId}" is not supported by this plugin.`)
@@ -91,9 +102,8 @@ async function runAgent(agentId: string, model: string, agentArgs: string, promp
 }
 
 // Mirrors Orca's agent registry (buildArgs) for the agents that print plain text on stdin input.
-// shortcut: agentArgs is split on whitespace, quoted arguments are not supported.
 export function agentSpec(agentId: string, model = '', agentArgs = ''): { binary: string; args: string[] } | null {
-  const extra = agentArgs.split(/\s+/).filter(Boolean)
+  const extra = splitArgs(agentArgs)
   if (agentId === 'cursor') {
     return { binary: 'cursor-agent', args: ['--print', '--mode', 'ask', '--trust', '--output-format', 'text', '--model', model || 'auto', ...extra] }
   }
@@ -106,50 +116,117 @@ export function agentSpec(agentId: string, model = '', agentArgs = ''): { binary
   return null
 }
 
+export function splitArgs(input: string): string[] {
+  const args: string[] = []
+  let current = ''
+  let quote = ''
+  let escaped = false
+  for (const char of input) {
+    if (escaped) {
+      current += char
+      escaped = false
+      continue
+    }
+    if (char === '\\' && quote !== "'") {
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (char === quote) quote = ''
+      else current += char
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (/\s/.test(char)) {
+      if (current) {
+        args.push(current)
+        current = ''
+      }
+      continue
+    }
+    current += char
+  }
+  if (current) args.push(current)
+  return args
+}
+
 function firstAvailableAgent(): string {
   for (const id of ['cursor', 'claude', 'codex']) {
-    if (agentSpec(id)) return id
+    const spec = agentSpec(id)
+    if (spec && binaryAvailable(spec.binary)) return id
   }
   return ''
+}
+
+function binaryAvailable(binary: string): boolean {
+  if (binary.includes('/') || binary.includes('\\')) return existsSync(binary)
+  const dirs = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH || '').split(delimiter)]
+  for (const dir of dirs) {
+    if (!dir) continue
+    const candidate = join(dir, binary + (process.platform === 'win32' ? '.exe' : ''))
+    try {
+      accessSync(candidate, constants.X_OK)
+      return true
+    } catch {
+      // keep looking
+    }
+  }
+  return false
 }
 
 function spawnText(binary: string, args: string[], cwd: string, stdin: string): Promise<string> {
   return new Promise((resolve, reject) => {
     if (running.has(cwd)) return reject(new GitError('A commit message is already being generated.'))
-    const child = spawn(binary, args, {
-      cwd,
-      env: agentEnv(),
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
+    let child: ChildProcess
+    try {
+      child = spawn(binary, args, {
+        cwd,
+        env: agentEnv(),
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+    } catch (error) {
+      return reject(new GitError(error instanceof Error ? error.message : String(error)))
+    }
     running.set(cwd, child)
     let stdout = ''
     let stderr = ''
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM')
-      reject(new GitError('Commit message generation timed out.'))
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const settle = (error: GitError | null, value = '') => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      if (error) reject(error)
+      else resolve(value)
+    }
+    timer = setTimeout(() => {
+      terminate(child)
+      settle(new GitError('Commit message generation timed out.'))
     }, GENERATE_TIMEOUT_MS)
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk) => {
+    timer.unref?.()
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => {
       stdout += chunk
     })
-    child.stderr.on('data', (chunk) => {
+    child.stderr?.on('data', (chunk: string) => {
       stderr += chunk
     })
     child.on('error', (error) => {
-      clearTimeout(timer)
       running.delete(cwd)
-      reject(new GitError(error.message))
+      settle(new GitError(error.message))
     })
     child.on('close', (code, signal) => {
-      clearTimeout(timer)
       running.delete(cwd)
-      if (signal) reject(new GitError(STOPPED))
-      else if (code !== 0) reject(new GitError((stderr || stdout || `${binary} failed`).trim()))
-      else resolve(stdout)
+      if (signal) settle(new GitError(STOPPED))
+      else if (code !== 0) settle(new GitError((stderr || stdout || `${binary} failed`).trim()))
+      else settle(null, stdout)
     })
-    child.stdin.on('error', () => {})
-    child.stdin.end(stdin)
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(stdin)
   })
 }
 
