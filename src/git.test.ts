@@ -275,6 +275,22 @@ test('bounds repo discovery by depth and count and skips symlinks', () => {
   }
 })
 
+test('summarizeRepos runs each repo through the guard', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-guard-'))
+  try {
+    initRepo(root)
+    const calls: string[] = []
+    const summaries = await summarizeRepos(root, [root], async (path, work) => {
+      calls.push(path)
+      return work()
+    })
+    assert.deepEqual(calls, [root])
+    assert.equal(summaries[0]?.branch, 'main')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('reads the branch of a repo with no commits yet', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-unborn-'))
   try {

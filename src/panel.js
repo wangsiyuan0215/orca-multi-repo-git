@@ -416,19 +416,31 @@ function splitKey(key) {
 }
 
 async function run(path, name, input, timeoutMs) {
+  const token = ++refreshSeq
+  refreshQueued = false
   setBusy(true, true)
   render(true)
+  let ok = false
   try {
-    state.details[path] = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
+    const detail = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
+    if (token !== refreshSeq) return
+    state.details[path] = detail
     state.repoErrors[path] = ''
-    state.snapshot = await orca.plugin.request('scm.snapshot')
-    trackRepoTokens(state.snapshot)
+    const snapshot = await orca.plugin.request('scm.snapshot')
+    if (token !== refreshSeq) return
+    state.snapshot = snapshot
+    trackRepoTokens(snapshot)
     state.error = ''
+    ok = true
   } catch (error) {
-    state.error = error.message || String(error)
+    if (token === refreshSeq) state.error = error.message || String(error)
   } finally {
-    setBusy(false)
-    render(true)
+    if (token === refreshSeq) {
+      refreshQueued = false
+      setBusy(false)
+      render(true)
+      if (ok) void refresh(false)
+    }
   }
 }
 

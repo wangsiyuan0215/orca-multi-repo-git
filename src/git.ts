@@ -69,7 +69,11 @@ export function findRepos(root: string, options: { maxDepth?: number; maxRepos?:
   return found
 }
 
-export async function summarizeRepos(workspacePath: string, repoPaths: string[]): Promise<ScmRepoSummary[]> {
+export async function summarizeRepos(
+  workspacePath: string,
+  repoPaths: string[],
+  guard?: <T>(path: string, work: () => Promise<T>) => Promise<T>
+): Promise<ScmRepoSummary[]> {
   return mapLimit(repoPaths, SUMMARY_CONCURRENCY, async (path) => {
     const parent = repoPaths
       .filter((other) => other !== path && isInside(other, path))
@@ -80,31 +84,34 @@ export async function summarizeRepos(workspacePath: string, repoPaths: string[])
       rel: relative(workspacePath, path) || '.',
       parentRel: parent ? relative(workspacePath, parent) || '.' : null
     }
-    try {
-      const status = parseStatus(await gitAsync(path, STATUS_ARGS), path)
-      return {
-        ...base,
-        branch: status.branch,
-        upstream: status.upstream,
-        ahead: status.ahead,
-        behind: status.behind,
-        dirty: status.files.length,
-        token: status.token,
-        refsToken: readRefsToken(path)
-      }
-    } catch (error) {
-      return {
-        ...base,
-        branch: '?',
-        upstream: null,
-        ahead: 0,
-        behind: 0,
-        dirty: 0,
-        token: '',
-        refsToken: '',
-        error: errorMessage(error)
+    const work = async (): Promise<ScmRepoSummary> => {
+      try {
+        const status = parseStatus(await gitAsync(path, STATUS_ARGS), path)
+        return {
+          ...base,
+          branch: status.branch,
+          upstream: status.upstream,
+          ahead: status.ahead,
+          behind: status.behind,
+          dirty: status.files.length,
+          token: status.token,
+          refsToken: readRefsToken(path)
+        }
+      } catch (error) {
+        return {
+          ...base,
+          branch: '?',
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          dirty: 0,
+          token: '',
+          refsToken: '',
+          error: errorMessage(error)
+        }
       }
     }
+    return guard ? guard(path, work) : work()
   })
 }
 

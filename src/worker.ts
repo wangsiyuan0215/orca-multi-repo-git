@@ -145,7 +145,10 @@ function decorateFile(file: ScmFile): ScmFile {
 async function snapshot(orca: OrcaWorkerApi): Promise<ScmSnapshot> {
   const place = await locateWorkspace(orca)
   if (place.unsupported || !place.workspacePath) return { ...place, repos: [] }
-  return { ...place, repos: await summarizeRepos(place.workspacePath, knownRepos(place.workspacePath)) }
+  return {
+    ...place,
+    repos: await summarizeRepos(place.workspacePath, knownRepos(place.workspacePath), (path, work) => lock(resolve(path), work))
+  }
 }
 
 async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, 'repos'>> {
@@ -183,7 +186,7 @@ async function withRepo<T>(workspace: Workspace, path: string, work: () => T | P
   if (!knownRepos(workspace.path).includes(target) && !knownRepos(workspace.path, true).includes(target)) {
     throw fail('invalid_params', 'Unknown repository.')
   }
-  return lock(path, work)
+  return lock(target, work)
 }
 
 async function requireLocalWorkspace(orca: OrcaWorkerApi): Promise<Workspace> {
