@@ -11,6 +11,9 @@ const PULL_TIMEOUT_MS = 110_000
 const SYNC_STEP_TIMEOUT_MS = 50_000
 const GIT_MAX_BUFFER = 64 * 1024 * 1024
 const SUMMARY_CONCURRENCY = 8
+const SCAN_MAX_DEPTH = 3
+const SCAN_MAX_REPOS = 64
+const SCAN_SKIP = new Set(['.git', 'node_modules'])
 
 export class GitError extends Error {
   readonly code = 'action_failed'
@@ -40,24 +43,29 @@ export function workspaceRelative(workspace: string, repo: string, file: string)
   return rel.split(sep).join('/')
 }
 
-export function findRepos(root: string): string[] {
+export function findRepos(root: string, options: { maxDepth?: number; maxRepos?: number } = {}): string[] {
+  const maxDepth = options.maxDepth ?? SCAN_MAX_DEPTH
+  const maxRepos = options.maxRepos ?? SCAN_MAX_REPOS
   const found: string[] = []
-  const walk = (dir: string) => {
+  const walk = (dir: string, depth: number) => {
+    if (found.length >= maxRepos) return
     let entries
     try {
       entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    if (entries.some((entry) => entry.name === '.git')) found.push(dir)
+    if (entries.some((entry) => entry.name === '.git')) {
+      found.push(dir)
+      if (found.length >= maxRepos) return
+    }
+    if (depth >= maxDepth) return
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      // shortcut: unbounded walk that only skips .git and node_modules; add a depth setting if a huge tree stalls the panel
-      if (entry.name === '.git' || entry.name === 'node_modules') continue
-      walk(join(dir, entry.name))
+      if (!entry.isDirectory() || entry.isSymbolicLink() || SCAN_SKIP.has(entry.name)) continue
+      walk(join(dir, entry.name), depth + 1)
     }
   }
-  walk(resolve(root))
+  walk(resolve(root), 0)
   return found
 }
 

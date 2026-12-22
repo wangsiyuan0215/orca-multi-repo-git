@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -227,6 +227,29 @@ test('reports a broken repo error without hiding other repos', async () => {
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(broken, { recursive: true, force: true })
+  }
+})
+
+test('bounds repo discovery by depth and count and skips symlinks', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-bounds-'))
+  const outside = mkdtempSync(join(tmpdir(), 'scm-bounds-out-'))
+  try {
+    mkdirSync(join(root, '.git'), { recursive: true })
+    const a = join(root, 'a')
+    mkdirSync(join(a, '.git'), { recursive: true })
+    const b = join(a, 'b')
+    mkdirSync(join(b, '.git'), { recursive: true })
+    const c = join(b, 'c')
+    mkdirSync(join(c, '.git'), { recursive: true })
+    mkdirSync(join(c, 'd', '.git'), { recursive: true })
+    mkdirSync(join(outside, '.git'), { recursive: true })
+    symlinkSync(outside, join(root, 'link'))
+    assert.deepEqual(findRepos(root), [root, a, b, c])
+    assert.deepEqual(findRepos(root, { maxDepth: 1 }), [root, a])
+    assert.deepEqual(findRepos(root, { maxRepos: 2 }), [root, a])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
   }
 })
 
