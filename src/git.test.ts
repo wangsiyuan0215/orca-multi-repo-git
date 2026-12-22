@@ -1,0 +1,279 @@
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { assert, test } from 'orca/testing'
+import {
+  checkoutBranch,
+  checkoutRef,
+  commitRepo,
+  COMMIT_PAGE,
+  findRepos,
+  isInside,
+  readCommitFiles,
+  readCommits,
+  readCommitInfo,
+  readPatch,
+  readRepo,
+  runOp,
+  discardFile,
+  safeRepoFile,
+  stageFile,
+  stageFiles,
+  unstageFile,
+  summarizeRepos,
+  workspaceRelative
+} from './git'
+
+function git(cwd: string, args: string[]): void {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(result.stderr || result.stdout)
+}
+
+function initRepo(dir: string): void {
+  mkdirSync(dir, { recursive: true })
+  git(dir, ['init', '-b', 'main'])
+  git(dir, ['config', 'user.email', 'git@example.test'])
+  git(dir, ['config', 'user.name', 'Git Test'])
+  writeFileSync(join(dir, 'README.md'), 'hello\n')
+  git(dir, ['add', 'README.md'])
+  git(dir, ['commit', '-m', 'init'])
+}
+
+test('finds a parent repo and a nested child repo', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-scan-'))
+  try {
+    initRepo(root)
+    const child = join(root, 'child')
+    initRepo(child)
+    writeFileSync(join(child, '.gitkeep-check'), '')
+    const found = findRepos(root)
+    assert.deepEqual(found, [root, child])
+    const summary = await summarizeRepos(root, found)
+    assert.equal(summary[0]?.parentRel, null)
+    assert.equal(summary[1]?.parentRel, '.')
+    assert.equal(summary[0]?.upstream, null)
+    assert.equal(isInside(root, child), true)
+    assert.equal(isInside(root, join(root, '..')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('groups untracked files and commits staged work', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    mkdirSync(join(root, 'src/deep/er'), { recursive: true })
+    writeFileSync(join(root, 'src/deep/er/a.ts'), 'a\n')
+    let detail = readRepo(root)
+    assert.equal(detail.files.some((file) => file.path === 'notes.txt' && file.group === 'untracked'), true)
+    assert.equal(detail.files.some((file) => file.path === 'src/deep/er/a.ts' && file.group === 'untracked'), true)
+    rmSync(join(root, 'src'), { recursive: true })
+    stageFile(root, 'notes.txt')
+    detail = readRepo(root)
+    assert.equal(detail.files.some((file) => file.path === 'notes.txt' && file.group === 'staged'), true)
+    commitRepo(root, 'add notes')
+    detail = readRepo(root)
+    assert.equal(detail.files.length, 0)
+    writeFileSync(join(root, 'README.md'), 'renamed base\n')
+    git(root, ['mv', 'README.md', 'README2.md'])
+    detail = readRepo(root)
+    assert.equal(detail.files.some((file) => file.path === 'README2.md' && file.group === 'staged'), true)
+    assert.equal(detail.files.some((file) => file.path === 'README.md'), false)
+    assert.equal(detail.branches.some((branch) => branch.name === 'main' && branch.current), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('switches branches', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-branch-'))
+  try {
+    initRepo(root)
+    git(root, ['switch', '-c', 'topic'])
+    checkoutBranch(root, 'main')
+    const detail = readRepo(root)
+    assert.equal(detail.branches.find((branch) => branch.current)?.name, 'main')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('marks merge conflicts and keeps repo files inside the workspace', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-conflict-'))
+  try {
+    initRepo(root)
+    git(root, ['switch', '-c', 'other'])
+    writeFileSync(join(root, 'README.md'), 'other\n')
+    git(root, ['commit', '-am', 'other'])
+    git(root, ['switch', 'main'])
+    writeFileSync(join(root, 'README.md'), 'main\n')
+    git(root, ['commit', '-am', 'main'])
+    const merge = spawnSync('git', ['merge', 'other'], { cwd: root, encoding: 'utf8' })
+    assert.notEqual(merge.status, 0)
+    const detail = readRepo(root)
+    assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'conflict' && file.label === 'C'), true)
+    assert.equal(workspaceRelative(root, root, 'README.md'), 'README.md')
+    assert.throws(() => safeRepoFile(root, '../secret'), /outside/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('lists remotes, tags, stashes and commit files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-refs-'))
+  try {
+    initRepo(root)
+    git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+    git(root, ['tag', 'v1'])
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    git(root, ['stash', 'push', '-u', '-m', 'wip notes'])
+    const detail = readRepo(root)
+    assert.equal(detail.remotes.some((item) => item.name === 'origin/main'), true)
+    assert.equal(detail.tags.some((item) => item.name === 'v1'), true)
+    assert.equal(detail.stashes[0]?.name, 'stash@{0}')
+    const { commits, more } = readCommits(root, 'main')
+    assert.equal(commits[0]?.subject, 'init')
+    assert.equal(more, false)
+    assert.equal(readCommitFiles(root, commits[0]?.hash ?? '').some((file) => file.path === 'README.md'), true)
+    assert.equal(readCommitFiles(root, 'stash@{0}').some((file) => file.path === 'notes.txt'), true)
+    checkoutRef(root, 'v1', 'tag')
+    const head = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' })
+    assert.equal((head.stdout || '').trim(), 'HEAD')
+    checkoutBranch(root, 'main')
+    checkoutRef(root, 'origin/main', 'remote')
+    assert.equal(readRepo(root).branches.find((branch) => branch.current)?.name, 'main')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('stages and discards working tree files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-discard-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    discardFile(root, 'README.md', 'changes')
+    assert.equal(readRepo(root).files.some((file) => file.path === 'README.md'), false)
+    stageFiles(root, ['notes.txt'])
+    assert.equal(readRepo(root).files.some((file) => file.path === 'notes.txt' && file.group === 'staged'), true)
+    discardFile(root, 'notes.txt', 'staged')
+    assert.equal(readRepo(root).files.length, 0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reads the branch of a repo with no commits yet', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-unborn-'))
+  try {
+    git(root, ['init', '-b', 'main'])
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    const summary = await summarizeRepos(root, [root])
+    assert.equal(summary[0]?.branch, 'main')
+    assert.equal(summary[0]?.upstream, null)
+    assert.equal(summary[0]?.dirty, 1)
+    stageFile(root, 'notes.txt')
+    unstageFile(root, 'notes.txt')
+    assert.equal(readRepo(root).files.some((file) => file.path === 'notes.txt' && file.group === 'untracked'), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reads the upstream branch and ahead count', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-upstream-'))
+  const bare = mkdtempSync(join(tmpdir(), 'scm-upstream-bare-'))
+  try {
+    initRepo(root)
+    git(bare, ['init', '--bare'])
+    git(root, ['remote', 'add', 'origin', bare])
+    git(root, ['push', '-u', 'origin', 'main'])
+    git(root, ['commit', '--allow-empty', '-m', 'local'])
+    const summary = (await summarizeRepos(root, [root]))[0]
+    assert.equal(summary?.upstream, 'origin/main')
+    assert.equal(summary?.ahead, 1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bare, { recursive: true, force: true })
+  }
+})
+
+test('pages commits', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-page-'))
+  try {
+    initRepo(root)
+    for (let i = 1; i <= COMMIT_PAGE; i++) git(root, ['commit', '--allow-empty', '-q', '-m', `c${i}`])
+    const first = readCommits(root, 'main')
+    assert.equal(first.commits.length, COMMIT_PAGE)
+    assert.equal(first.more, true)
+    const second = readCommits(root, 'main', COMMIT_PAGE)
+    assert.deepEqual(second.commits.map((commit) => commit.subject), ['init'])
+    assert.equal(second.more, false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('runs branch, tag and stash operations', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-ops-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    git(root, ['commit', '-am', 'change readme'])
+    const [change] = readCommits(root, 'main').commits
+    assert.equal(readPatch(root, change?.hash ?? '').includes('+changed'), true)
+    runOp(root, 'revert', change?.hash)
+    assert.equal(readCommits(root, 'main').commits[0]?.subject.startsWith('Revert'), true)
+    runOp(root, 'createBranch', 'main', 'topic')
+    runOp(root, 'renameBranch', 'topic', 'feature')
+    runOp(root, 'createTag', 'feature', 'v1')
+    let detail = readRepo(root)
+    assert.equal(detail.branches.some((branch) => branch.name === 'feature' && branch.current), true)
+    assert.equal(detail.tags.some((tag) => tag.name === 'v1'), true)
+    runOp(root, 'deleteTag', 'v1')
+    writeFileSync(join(root, 'scratch.txt'), 's\n')
+    runOp(root, 'stash', '', 'wip')
+    assert.equal(readRepo(root).files.length, 0)
+    runOp(root, 'stashPop', 'stash@{0}')
+    detail = readRepo(root)
+    assert.equal(detail.files.some((file) => file.path === 'scratch.txt'), true)
+    assert.equal(detail.tags.length, 0)
+    assert.throws(() => runOp(root, 'pullBranch', 'main'), /no upstream/)
+    assert.throws(() => runOp(root, 'merge', '--upload-pack=x'), /Invalid ref/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reads commit info for the hover card', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-info-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'hello\nworld\n')
+    writeFileSync(join(root, 'new.txt'), 'a\nb\n')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-m', 'Add new\n\nBody line'])
+    const info = readCommitInfo(root, readCommits(root, 'main').commits[0]?.hash ?? '')
+    assert.equal(info.author, 'Git Test')
+    assert.equal(info.message, 'Add new\n\nBody line')
+    assert.deepEqual([info.added, info.modified, info.deleted, info.insertions, info.deletions], [1, 1, 0, 3, 0])
+    assert.deepEqual(info.refs, ['main'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('finds a repo whose .git is a file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-gitfile-'))
+  try {
+    mkdirSync(join(root, 'vendor'), { recursive: true })
+    writeFileSync(join(root, 'vendor', '.git'), 'gitdir: ../.git/modules/vendor\n')
+    assert.deepEqual(findRepos(root), [join(root, 'vendor')])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

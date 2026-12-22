@@ -1,0 +1,314 @@
+// Trusted worker: resolve the focused local workspace, scan its git repos, and
+// run git only on paths that scan returned.
+import { resolve } from 'node:path'
+import type { OrcaWorkerApi } from 'orca/worker'
+import { generateCommitMessage, stopCommitMessage } from './commit-ai'
+import {
+  checkoutRef,
+  commitRepo,
+  fetchRepo,
+  findRepos,
+  GitError,
+  GIT_OPS,
+  pullRepo,
+  pushRepo,
+  runOp,
+  readCommitFiles,
+  readCommitInfo,
+  readCommits,
+  readPatch,
+  readRepo,
+  discardFile,
+  discardFiles,
+  stageFile,
+  stageFiles,
+  summarizeRepos,
+  syncRepo,
+  unstageFile,
+  workspaceRelative
+} from './git'
+import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
+import type { GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
+
+type Workspace = { id: string; path: string }
+
+const locks = new Map<string, Promise<unknown>>()
+const repoCache = new Map<string, { at: number; repos: string[] }>()
+// shortcut: new or deleted nested repos show up within this TTL, or at once when a request names an unknown one
+const REPO_SCAN_TTL_MS = 30_000
+
+export default function activate(orca: OrcaWorkerApi): void {
+  orca.panels.handle('scm.snapshot', async () => snapshot(orca))
+  orca.panels.handle('scm.ui', async () => readUi())
+
+  orca.panels.handle('scm.repo', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, () => viewRepo(path))
+  })
+
+  orca.panels.handle('scm.stage', async (input) =>
+    mutate(orca, repoPath(input), () => stageFile(repoPath(input), filePath(input)))
+  )
+  orca.panels.handle('scm.unstage', async (input) =>
+    mutate(orca, repoPath(input), () => unstageFile(repoPath(input), filePath(input)))
+  )
+  orca.panels.handle('scm.stageAll', async (input) =>
+    mutate(orca, repoPath(input), () => stageFiles(repoPath(input), fileList(input)))
+  )
+  orca.panels.handle('scm.discard', async (input) =>
+    mutate(orca, repoPath(input), () => discardFile(repoPath(input), filePath(input), groupOf(input)))
+  )
+  orca.panels.handle('scm.discardAll', async (input) =>
+    mutate(orca, repoPath(input), () => discardFiles(repoPath(input), discardList(input)))
+  )
+  orca.panels.handle('scm.commit', async (input) =>
+    mutate(orca, repoPath(input), () => commitRepo(repoPath(input), messageOf(input)))
+  )
+  orca.panels.handle('scm.generate', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, async () => ({ message: await generateCommitMessage(path) }))
+  })
+  orca.panels.handle('scm.generateStop', async (input) => ({ stopped: stopCommitMessage(repoPath(input)) }))
+  orca.panels.handle('scm.pull', async (input) => mutate(orca, repoPath(input), () => pullRepo(repoPath(input))))
+  orca.panels.handle('scm.fetch', async (input) => mutate(orca, repoPath(input), () => fetchRepo(repoPath(input))))
+  orca.panels.handle('scm.push', async (input) =>
+    mutate(orca, repoPath(input), () => pushRepo(repoPath(input), field(input, 'branch')))
+  )
+  orca.panels.handle('scm.sync', async (input) => mutate(orca, repoPath(input), () => syncRepo(repoPath(input))))
+  orca.panels.handle('scm.op', async (input) =>
+    mutate(orca, repoPath(input), () => runOp(repoPath(input), opOf(input), field(input, 'ref'), field(input, 'name')))
+  )
+  orca.panels.handle('scm.checkout', async (input) =>
+    mutate(orca, repoPath(input), () => checkoutRef(repoPath(input), branchOf(input), checkoutKind(input)))
+  )
+  orca.panels.handle('scm.commits', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, () => readCommits(path, refOf(input), skipOf(input)))
+  })
+  orca.panels.handle('scm.commitFiles', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, () => readCommitFiles(path, hashOf(input)).map(decorateFile))
+  })
+
+  orca.panels.handle('scm.commitInfo', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, () => readCommitInfo(path, hashOf(input)))
+  })
+
+  orca.panels.handle('scm.patch', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    return withRepo(workspace, path, () => ({ patch: readPatch(path, hashOf(input)) }))
+  })
+
+  orca.panels.handle('scm.open', async (input) => {
+    const workspace = await requireLocalWorkspace(orca)
+    const path = repoPath(input)
+    const file = filePath(input)
+    return withRepo(workspace, path, async () => {
+      const rel = workspaceRelative(workspace.path, path, file)
+      await orca.host.call('editor.open', { workspaceId: workspace.id, path: rel })
+      return { opened: true as const }
+    })
+  })
+}
+
+function readUi(): ScmUi {
+  const settings = readOrcaSettings()
+  const source = settings.sourceControlAi && typeof settings.sourceControlAi === 'object' ? (settings.sourceControlAi as Record<string, unknown>) : {}
+  const legacy = settings.commitMessageAi && typeof settings.commitMessageAi === 'object' ? (settings.commitMessageAi as Record<string, unknown>) : {}
+  return {
+    chrome: chromeIcons(),
+    viewMode: settings.sourceControlViewMode === 'tree' ? 'tree' : 'list',
+    ai: source.enabled !== false && !(source.enabled !== true && legacy.enabled === false),
+    file: resolveFileIcon('file'),
+    folder: resolveFolderIcon('', false),
+    folderOpen: resolveFolderIcon('', true)
+  }
+}
+
+function viewRepo(path: string): ScmRepoDetail {
+  const detail = readRepo(path)
+  return { ...detail, files: detail.files.map(decorateFile) }
+}
+
+function decorateFile(file: ScmFile): ScmFile {
+  // shortcut: each file carries its icon SVG; switch to a path->icon cache if a huge dirty tree exceeds the 1 MiB worker result
+  return { ...file, icon: resolveFileIcon(file.path) }
+}
+
+async function snapshot(orca: OrcaWorkerApi): Promise<ScmSnapshot> {
+  const place = await locateWorkspace(orca)
+  if (place.unsupported || !place.workspacePath) return { ...place, repos: [] }
+  return { ...place, repos: await summarizeRepos(place.workspacePath, knownRepos(place.workspacePath)) }
+}
+
+async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, 'repos'>> {
+  const focused = await orca.host.call('workspace.readContext', {})
+  if (!focused?.workspaceId) return { unsupported: 'No workspace is focused.', workspaceId: null, workspacePath: null }
+  const listed = await orca.host.call('workspace.list', {})
+  const row = listed.workspaces.find((item) => item.id === focused.workspaceId)
+  if (!row) return { unsupported: 'The focused workspace is not listed.', workspaceId: focused.workspaceId, workspacePath: null }
+  if (!isLocalHost(row.hostId, row.path)) {
+    return { unsupported: 'SSH and WSL workspaces are not supported.', workspaceId: row.id, workspacePath: row.path }
+  }
+  return { unsupported: null, workspaceId: row.id, workspacePath: row.path }
+}
+
+function knownRepos(workspacePath: string, fresh = false): string[] {
+  const cached = repoCache.get(workspacePath)
+  if (!fresh && cached && Date.now() - cached.at < REPO_SCAN_TTL_MS) return cached.repos
+  const repos = findRepos(workspacePath)
+  repoCache.set(workspacePath, { at: Date.now(), repos })
+  return repos
+}
+
+async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
+  const workspace = await requireLocalWorkspace(orca)
+  return withRepo(workspace, path, () => {
+    work()
+    const detail = viewRepo(path)
+    orca.panels.post('scm.changed', { workspaceId: workspace.id })
+    return detail
+  })
+}
+
+async function withRepo<T>(workspace: Workspace, path: string, work: () => T | Promise<T>): Promise<T> {
+  const target = resolve(path)
+  if (!knownRepos(workspace.path).includes(target) && !knownRepos(workspace.path, true).includes(target)) {
+    throw fail('invalid_params', 'Unknown repository.')
+  }
+  return lock(path, work)
+}
+
+async function requireLocalWorkspace(orca: OrcaWorkerApi): Promise<Workspace> {
+  const place = await locateWorkspace(orca)
+  if (place.unsupported || !place.workspaceId || !place.workspacePath) {
+    throw fail('action_failed', place.unsupported ?? 'Workspace unavailable.')
+  }
+  return { id: place.workspaceId, path: place.workspacePath }
+}
+
+function isLocalHost(hostId: string | null, path: string): boolean {
+  if (hostId && hostId !== 'local') return false
+  const lower = path.toLowerCase()
+  return !lower.includes('wsl.localhost') && !lower.includes('wsl$') && !lower.startsWith('//wsl')
+}
+
+function repoPath(input: unknown): string {
+  const path = field(input, 'path')
+  if (!path) throw fail('invalid_params', 'Missing repository path.')
+  return path
+}
+
+function filePath(input: unknown): string {
+  const file = field(input, 'file')
+  if (!file) throw fail('invalid_params', 'Missing file path.')
+  return file
+}
+
+function fileList(input: unknown): string[] {
+  const files = input && typeof input === 'object' ? (input as { files?: unknown }).files : undefined
+  if (!Array.isArray(files) || files.length === 0 || files.some((file) => typeof file !== 'string' || !file)) {
+    throw fail('invalid_params', 'Missing file path.')
+  }
+  return files
+}
+
+function groupOf(input: unknown): 'conflict' | 'staged' | 'changes' | 'untracked' {
+  const group = field(input, 'group')
+  if (group === 'conflict' || group === 'staged' || group === 'changes' || group === 'untracked') return group
+  throw fail('invalid_params', 'Missing file group.')
+}
+
+function discardList(input: unknown): { path: string; group: 'conflict' | 'staged' | 'changes' | 'untracked' }[] {
+  const files = input && typeof input === 'object' ? (input as { files?: unknown }).files : undefined
+  if (!Array.isArray(files) || files.length === 0) throw fail('invalid_params', 'Missing file path.')
+  return files.map((file) => {
+    if (!file || typeof file !== 'object') throw fail('invalid_params', 'Missing file path.')
+    const path = (file as { path?: unknown }).path
+    const group = (file as { group?: unknown }).group
+    if (typeof path !== 'string' || !path) throw fail('invalid_params', 'Missing file path.')
+    if (group !== 'conflict' && group !== 'staged' && group !== 'changes' && group !== 'untracked') {
+      throw fail('invalid_params', 'Missing file group.')
+    }
+    return { path, group }
+  })
+}
+
+function messageOf(input: unknown): string {
+  return field(input, 'message') ?? ''
+}
+
+function branchOf(input: unknown): string {
+  const branch = field(input, 'branch')
+  if (!branch) throw fail('invalid_params', 'Missing branch name.')
+  return branch
+}
+
+function refOf(input: unknown): string {
+  const ref = field(input, 'ref')
+  if (!ref) throw fail('invalid_params', 'Missing ref name.')
+  return ref
+}
+
+function skipOf(input: unknown): number {
+  const skip = input && typeof input === 'object' ? (input as { skip?: unknown }).skip : undefined
+  if (skip === undefined) return 0
+  if (typeof skip !== 'number' || !Number.isInteger(skip) || skip < 0) throw fail('invalid_params', 'Invalid commit offset.')
+  return skip
+}
+
+function hashOf(input: unknown): string {
+  const hash = field(input, 'hash')
+  if (!hash) throw fail('invalid_params', 'Missing commit.')
+  return hash
+}
+
+function opOf(input: unknown): GitOp {
+  const op = field(input, 'op')
+  const known = GIT_OPS.find((item) => item === op)
+  if (!known) throw fail('invalid_params', 'Unknown git operation.')
+  return known
+}
+
+function checkoutKind(input: unknown): 'local' | 'remote' | 'tag' {
+  const kind = field(input, 'kind') ?? 'local'
+  if (kind === 'local' || kind === 'remote' || kind === 'tag') return kind
+  throw fail('invalid_params', 'Cannot check out this ref.')
+}
+
+function field(input: unknown, key: string): string | undefined {
+  if (!input || typeof input !== 'object') return undefined
+  const value = (input as Record<string, unknown>)[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
+  const previous = locks.get(key) ?? Promise.resolve()
+  let release: () => void = () => {}
+  const current = new Promise<void>((resolveLock) => {
+    release = resolveLock
+  })
+  const chained = previous.then(() => current)
+  locks.set(key, chained)
+  await previous.catch(() => {})
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof GitError) throw fail(error.code, error.message)
+    throw error
+  } finally {
+    release()
+    if (locks.get(key) === chained) locks.delete(key)
+  }
+}
+
+function fail(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code })
+}

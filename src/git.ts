@@ -1,0 +1,541 @@
+// Local git only. Callers pass absolute repo paths that the worker has already
+// checked against the current workspace scan.
+import { execFile, spawnSync } from 'node:child_process'
+import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { basename, join, relative, resolve, sep } from 'node:path'
+import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
+
+const GIT_TIMEOUT_MS = 30_000
+const PULL_TIMEOUT_MS = 110_000
+const SYNC_STEP_TIMEOUT_MS = 50_000
+const GIT_MAX_BUFFER = 64 * 1024 * 1024
+const SUMMARY_CONCURRENCY = 8
+
+export class GitError extends Error {
+  readonly code = 'action_failed'
+  constructor(message: string) {
+    super(message)
+    this.name = 'GitError'
+  }
+}
+
+export function isInside(root: string, target: string): boolean {
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !rel.startsWith(sep))
+}
+
+export function safeRepoFile(repo: string, file: string): string {
+  if (typeof file !== 'string' || !file || file.includes('\0')) throw new GitError('Invalid file path.')
+  const abs = resolve(repo, file)
+  if (abs === resolve(repo) || !isInside(repo, abs)) throw new GitError('File is outside the repository.')
+  return file
+}
+
+export function workspaceRelative(workspace: string, repo: string, file: string): string {
+  const abs = resolve(repo, safeRepoFile(repo, file))
+  if (!isInside(workspace, abs)) throw new GitError('File is outside the workspace.')
+  const rel = relative(resolve(workspace), abs)
+  if (!rel || rel.startsWith('..')) throw new GitError('File is outside the workspace.')
+  return rel.split(sep).join('/')
+}
+
+export function findRepos(root: string): string[] {
+  const found: string[] = []
+  const walk = (dir: string) => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    if (entries.some((entry) => entry.name === '.git')) found.push(dir)
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      // shortcut: unbounded walk that only skips .git and node_modules; add a depth setting if a huge tree stalls the panel
+      if (entry.name === '.git' || entry.name === 'node_modules') continue
+      walk(join(dir, entry.name))
+    }
+  }
+  walk(resolve(root))
+  return found
+}
+
+export async function summarizeRepos(workspacePath: string, repoPaths: string[]): Promise<ScmRepoSummary[]> {
+  return mapLimit(repoPaths, SUMMARY_CONCURRENCY, async (path) => {
+    const parent = repoPaths
+      .filter((other) => other !== path && isInside(other, path))
+      .sort((a, b) => b.length - a.length)[0]
+    const base = {
+      path,
+      name: basename(path),
+      rel: relative(workspacePath, path) || '.',
+      parentRel: parent ? relative(workspacePath, parent) || '.' : null
+    }
+    try {
+      const { files, ...status } = parseStatus(await gitAsync(path, STATUS_ARGS))
+      return { ...base, ...status, dirty: files.length }
+    } catch {
+      return { ...base, branch: '?', upstream: null, ahead: 0, behind: 0, dirty: 0 }
+    }
+  })
+}
+
+export function readRepo(path: string): ScmRepoDetail {
+  return {
+    path,
+    files: readStatus(path).files,
+    ...readRefs(path),
+    stashes: readStashes(path)
+  }
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length)
+  let next = 0
+  const lane = async () => {
+    while (next < items.length) {
+      const index = next++
+      out[index] = await work(items[index] as T)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane))
+  return out
+}
+
+export function readCommitDraft(repo: string): { branch: string; files: string; patch: string } {
+  const status = readStatus(repo)
+  if (status.files.length === 0) throw new GitError('Nothing to commit.')
+  const staged = status.files.some((file) => file.group === 'staged')
+  const files = staged
+    ? git(repo, ['diff', '--cached', '--name-status'])
+    : status.files.map((file) => `${file.label}\t${file.path}`).join('\n')
+  const patch = staged
+    ? git(repo, ['diff', '--cached'])
+    : [gitAllowDiff(repo, ['diff']), untrackedPatch(repo, status.files)].filter(Boolean).join('\n')
+  return { branch: status.branch, files, patch }
+}
+
+export function stageFile(repo: string, file: string): void {
+  git(repo, ['add', '--', safeRepoFile(repo, file)])
+}
+
+export function unstageFile(repo: string, file: string): void {
+  const path = safeRepoFile(repo, file)
+  if (hasHead(repo)) git(repo, ['restore', '--staged', '--', path])
+  else git(repo, ['rm', '--cached', '--', path])
+}
+
+export function stageFiles(repo: string, files: string[]): void {
+  if (files.length === 0) throw new GitError('Nothing to stage.')
+  git(repo, ['add', '--', ...files.map((file) => safeRepoFile(repo, file))])
+}
+
+export function discardFile(repo: string, file: string, group: ScmFile['group']): void {
+  const path = safeRepoFile(repo, file)
+  if (group === 'untracked') {
+    removeUntracked(repo, path)
+    return
+  }
+  if (group === 'staged' || group === 'conflict') {
+    if (hasHead(repo)) git(repo, ['restore', '--source=HEAD', '--staged', '--worktree', '--', path])
+    else git(repo, ['rm', '-f', '--', path])
+    return
+  }
+  git(repo, ['restore', '--worktree', '--', path])
+}
+
+export function discardFiles(repo: string, files: { path: string; group: ScmFile['group'] }[]): void {
+  if (files.length === 0) throw new GitError('Nothing to discard.')
+  for (const file of files) discardFile(repo, file.path, file.group)
+}
+
+function removeUntracked(repo: string, file: string): void {
+  const abs = resolve(repo, file)
+  if (!isInside(repo, abs)) throw new GitError('File is outside the repository.')
+  const stat = lstatSync(abs)
+  if (stat.isSymbolicLink() || stat.isFile()) unlinkSync(abs)
+  else rmSync(abs, { recursive: true, force: true })
+}
+
+export function commitRepo(repo: string, message: string): void {
+  const text = message.trim()
+  if (!text) throw new GitError('Commit message is empty.')
+  const status = readStatus(repo)
+  if (!status.files.some((file) => file.group === 'staged')) {
+    if (status.files.length === 0) throw new GitError('Nothing to commit.')
+    git(repo, ['add', '-A'])
+  }
+  git(repo, ['commit', '-m', text])
+}
+
+export function pullRepo(repo: string): void {
+  git(repo, ['pull', '--ff-only'], PULL_TIMEOUT_MS)
+}
+
+export function fetchRepo(repo: string): void {
+  git(repo, ['fetch', '--prune'], PULL_TIMEOUT_MS)
+}
+
+export function pushRepo(repo: string, branch?: string): void {
+  if (!branch) {
+    git(repo, ['push'], PULL_TIMEOUT_MS)
+    return
+  }
+  safeRef(branch)
+  const current = readStatus(repo).branch
+  if (branch === current) git(repo, ['push'], PULL_TIMEOUT_MS)
+  else git(repo, ['push', remoteName(repo), branch], PULL_TIMEOUT_MS)
+}
+
+export function syncRepo(repo: string): void {
+  git(repo, ['pull', '--ff-only'], SYNC_STEP_TIMEOUT_MS)
+  git(repo, ['push'], SYNC_STEP_TIMEOUT_MS)
+}
+
+export const GIT_OPS: readonly GitOp[] = [
+  'pullBranch',
+  'setUpstream',
+  'merge',
+  'rebase',
+  'reset',
+  'renameBranch',
+  'deleteBranch',
+  'createBranch',
+  'createTag',
+  'deleteTag',
+  'stash',
+  'stashApply',
+  'stashPop',
+  'stashDrop',
+  'forcePush',
+  'revert'
+]
+
+export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
+  if (op === 'stash') {
+    git(repo, ['stash', 'push', '--include-untracked', ...(name.trim() ? ['-m', name.trim()] : [])])
+    return
+  }
+  if (op === 'forcePush') {
+    git(repo, ['push', '--force-with-lease'], PULL_TIMEOUT_MS)
+    return
+  }
+  safeRef(ref)
+  if (op === 'stashApply' || op === 'stashPop' || op === 'stashDrop') {
+    if (!/^stash@\{\d+\}$/.test(ref)) throw new GitError('Invalid stash.')
+    git(repo, ['stash', op === 'stashApply' ? 'apply' : op === 'stashPop' ? 'pop' : 'drop', ref])
+    return
+  }
+  if (op === 'pullBranch') return pullBranch(repo, ref)
+  if (op === 'merge') return void git(repo, ['merge', '--no-edit', ref])
+  if (op === 'revert') return void git(repo, ['revert', '--no-edit', ref])
+  if (op === 'rebase') return void git(repo, ['rebase', ref])
+  if (op === 'reset') return void git(repo, ['reset', '--mixed', ref])
+  if (op === 'deleteBranch') return void git(repo, ['branch', '-d', ref])
+  if (op === 'deleteTag') return void git(repo, ['tag', '-d', ref])
+  safeRef(name)
+  if (op === 'setUpstream') git(repo, ['branch', `--set-upstream-to=${name}`, ref])
+  else if (op === 'renameBranch') git(repo, ['branch', '-m', ref, name])
+  else if (op === 'createBranch') git(repo, ['switch', '-c', name, ref])
+  else git(repo, ['tag', name, ref])
+}
+
+function pullBranch(repo: string, branch: string): void {
+  if (branch === readStatus(repo).branch) {
+    git(repo, ['pull', '--ff-only'], PULL_TIMEOUT_MS)
+    return
+  }
+  const raw = gitAllowDiff(repo, ['for-each-ref', 'refs/heads/' + branch, '--format=%(upstream:remotename)%09%(upstream:remoteref)']).trim()
+  const [remote, remoteRef] = raw.split('\t')
+  if (!remote || !remoteRef) throw new GitError('Branch has no upstream.')
+  git(repo, ['fetch', remote, `${remoteRef}:refs/heads/${branch}`], PULL_TIMEOUT_MS)
+}
+
+export function checkoutBranch(repo: string, branch: string): void {
+  checkoutRef(repo, branch, 'local')
+}
+
+export function checkoutRef(repo: string, ref: string, kind: 'local' | 'remote' | 'tag'): void {
+  safeRef(ref)
+  if (kind === 'tag') {
+    git(repo, ['switch', '--detach', ref])
+    return
+  }
+  if (kind === 'remote') {
+    const local = ref.includes('/') ? ref.slice(ref.indexOf('/') + 1) : ref
+    if (hasLocalBranch(repo, local)) git(repo, ['switch', local])
+    else git(repo, ['switch', '--track', ref])
+    return
+  }
+  git(repo, ['switch', ref])
+}
+
+export const COMMIT_PAGE = 10
+
+export function readCommits(repo: string, ref: string, skip = 0): ScmCommitPage {
+  safeRef(ref)
+  if (/^stash@\{\d+\}$/.test(ref)) {
+    const stash = readStashes(repo).find((item) => item.name === ref)
+    return { commits: stash ? [{ hash: stash.name, subject: stash.subject, committedAt: stash.committedAt }] : [], more: false }
+  }
+  const raw = gitAllowDiff(repo, ['log', '-n', String(COMMIT_PAGE + 1), '--skip', String(skip), '--format=%H%x09%ct%x09%s', ref])
+  const commits = parseLog(raw)
+  return { commits: commits.slice(0, COMMIT_PAGE), more: commits.length > COMMIT_PAGE }
+}
+
+function parseLog(raw: string): ScmCommit[] {
+  if (!raw.trim()) return []
+  return raw
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const [hash, date, ...subject] = line.split('\t')
+      return {
+        hash: hash ?? '',
+        subject: subject.join('\t'),
+        committedAt: date ? Number(date) * 1000 : null
+      }
+    })
+    .filter((commit) => commit.hash)
+}
+
+export function readPatch(repo: string, hash: string): string {
+  safeHashOrStash(hash)
+  return hash.startsWith('stash@{')
+    ? git(repo, ['stash', 'show', '-p', '--include-untracked', hash])
+    : git(repo, ['format-patch', '-1', '--stdout', hash])
+}
+
+export function readCommitInfo(repo: string, hash: string): ScmCommitInfo {
+  safeHashOrStash(hash)
+  const raw = git(repo, ['show', '--diff-merges=first-parent', '--numstat', '--summary', '-M', '--format=%H%x00%an%x00%ae%x00%ct%x00%D%x00%B%x00', hash])
+  const [full = hash, author = '', email = '', date = '', refs = '', message = '', rest = ''] = raw.split('\0')
+  const info: ScmCommitInfo = {
+    hash: full,
+    author,
+    email,
+    committedAt: date ? Number(date) * 1000 : null,
+    refs: refs.split(', ').map((ref) => ref.replace(/^HEAD -> /, '')).filter((ref) => ref && ref !== 'HEAD'),
+    message: message.trim(),
+    added: 0,
+    modified: 0,
+    deleted: 0,
+    insertions: 0,
+    deletions: 0
+  }
+  let files = 0
+  for (const line of rest.split('\n')) {
+    const num = line.match(/^(\d+|-)\t(\d+|-)\t/)
+    if (num) {
+      files++
+      info.insertions += Number(num[1]) || 0
+      info.deletions += Number(num[2]) || 0
+    } else if (line.startsWith(' create mode ')) info.added++
+    else if (line.startsWith(' delete mode ')) info.deleted++
+  }
+  info.modified = files - info.added - info.deleted
+  return info
+}
+
+export function readCommitFiles(repo: string, hash: string): ScmFile[] {
+  safeHashOrStash(hash)
+  const raw = hash.startsWith('stash@{')
+    ? git(repo, ['stash', 'show', '--name-status', '--include-untracked', hash])
+    : git(repo, ['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', hash])
+  if (!raw.trim()) return []
+  return raw
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const [label, path, renamed] = line.split('\t')
+      return { path: renamed || path || '', group: 'changes' as const, label: (label ?? 'M').slice(0, 1) }
+    })
+    .filter((file) => file.path)
+}
+
+type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[] }
+
+const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']
+
+function readStatus(repo: string): Status {
+  return parseStatus(git(repo, STATUS_ARGS))
+}
+
+function parseStatus(raw: string): Status {
+  const records = splitZ(raw)
+  const header = records.shift() ?? '## HEAD'
+  return { ...parseBranchHeader(header), files: parsePorcelain(records) }
+}
+
+function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tags: ScmRef[] } {
+  const raw = git(repo, [
+    'for-each-ref',
+    '--format=%(refname)%09%(HEAD)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:unix)',
+    'refs/heads',
+    'refs/remotes',
+    'refs/tags'
+  ])
+  const refs = { branches: [] as ScmBranch[], remotes: [] as ScmRef[], tags: [] as ScmRef[] }
+  for (const line of raw.split('\n')) {
+    const [ref = '', head, upstream, track, date] = line.split('\t')
+    const committedAt = date ? Number(date) * 1000 : null
+    if (ref.startsWith('refs/heads/')) {
+      refs.branches.push({ name: ref.slice(11), current: head === '*', upstream: upstream || null, ...parseTrack(track ?? ''), committedAt })
+    } else if (ref.startsWith('refs/remotes/') && !ref.endsWith('/HEAD')) {
+      refs.remotes.push({ name: ref.slice(13), committedAt })
+    } else if (ref.startsWith('refs/tags/')) {
+      refs.tags.push({ name: ref.slice(10), committedAt })
+    }
+  }
+  return refs
+}
+
+function readStashes(repo: string): ScmStash[] {
+  const raw = gitAllowDiff(repo, ['stash', 'list', '--format=%gd%x09%ct%x09%s'])
+  if (!raw.trim()) return []
+  return raw
+    .trim()
+    .split('\n')
+    .map((line) => {
+      const [name, date, ...subject] = line.split('\t')
+      return {
+        name: name ?? '',
+        subject: subject.join('\t'),
+        committedAt: date ? Number(date) * 1000 : null
+      }
+    })
+    .filter((item) => item.name)
+}
+
+function hasLocalBranch(repo: string, name: string): boolean {
+  return gitOk(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`])
+}
+
+function remoteName(repo: string): string {
+  const raw = gitAllowDiff(repo, ['remote']).trim().split('\n').filter(Boolean)
+  return raw[0] ?? 'origin'
+}
+
+function safeRef(ref: string): void {
+  if (!ref || ref.includes('\0') || ref.startsWith('-') || ref.includes('..') || /\s/.test(ref) || !/^[\w./@{}+-]+$/.test(ref)) {
+    throw new GitError('Invalid ref name.')
+  }
+}
+
+function safeHashOrStash(value: string): void {
+  if (/^[0-9a-f]{7,40}$/i.test(value) || /^stash@\{\d+\}$/.test(value)) return
+  throw new GitError('Invalid commit.')
+}
+
+function parseBranchHeader(header: string): Omit<Status, 'files'> {
+  const body = header.replace(/^## /, '')
+  if (body.startsWith('HEAD')) return { branch: 'HEAD', upstream: null, ahead: 0, behind: 0 }
+  const unborn = body.match(/^(?:No commits yet on|Initial commit on) (.+)$/)
+  if (unborn) return { branch: unborn[1] ?? 'HEAD', upstream: null, ahead: 0, behind: 0 }
+  const [name = 'HEAD', rest] = body.split(' ')[0]?.split('...') ?? []
+  const track = body.match(/\[(.*)\]$/)?.[1] ?? ''
+  return { branch: name, upstream: rest || null, ...parseTrack(track) }
+}
+
+function parseTrack(track: string): { ahead: number; behind: number } {
+  const ahead = Number(track.match(/ahead (\d+)/)?.[1] ?? 0)
+  const behind = Number(track.match(/behind (\d+)/)?.[1] ?? 0)
+  return { ahead, behind }
+}
+
+function parsePorcelain(records: string[]): ScmFile[] {
+  const files: ScmFile[] = []
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i] ?? ''
+    if (record.length < 4) continue
+    const x = record[0] ?? ' '
+    const y = record[1] ?? ' '
+    const path = record.slice(3)
+    if (x === 'R' || x === 'C') i += 1 // -z rename/copy: new path, then old path
+    const conflict = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
+    if (conflict) {
+      files.push({ path, group: 'conflict', label: 'C' })
+      continue
+    }
+    if (x === '?' && y === '?') {
+      files.push({ path, group: 'untracked', label: 'U' })
+      continue
+    }
+    if (x !== ' ' && x !== '?') files.push({ path, group: 'staged', label: x })
+    if (y !== ' ' && y !== '?') files.push({ path, group: 'changes', label: y === '?' ? 'U' : y })
+  }
+  return files
+}
+
+function splitZ(raw: string): string[] {
+  return raw.split('\0').filter((part) => part.length > 0)
+}
+
+function gitAllowDiff(repo: string, args: string[]): string {
+  try {
+    return git(repo, args)
+  } catch {
+    return ''
+  }
+}
+
+function untrackedPatch(repo: string, files: ScmFile[]): string {
+  const chunks: string[] = []
+  for (const file of files) {
+    if (file.group !== 'untracked') continue
+    const shown = gitAllowDiff(repo, ['diff', '--no-index', '--', '/dev/null', file.path])
+    chunks.push(shown || `diff --git a/${file.path} b/${file.path}\nnew file\n`)
+    if (chunks.join('\n').length > 200_000) break
+  }
+  return chunks.join('\n')
+}
+
+function hasHead(repo: string): boolean {
+  return gitOk(repo, ['rev-parse', '--verify', 'HEAD'])
+}
+
+let gitBinary = ''
+
+function gitBin(): string {
+  if (gitBinary) return gitBinary
+  // macOS /usr/bin/git is an xcrun shim that costs ~30 ms per spawn; the exec-path binary is the real git.
+  const exec = spawnSync('git', ['--exec-path'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }).stdout?.trim()
+  const real = exec ? join(exec, process.platform === 'win32' ? 'git.exe' : 'git') : ''
+  gitBinary = real && existsSync(real) ? real : 'git'
+  return gitBinary
+}
+
+function spawnOptions(timeout: number) {
+  return {
+    encoding: 'utf8' as const,
+    timeout,
+    maxBuffer: GIT_MAX_BUFFER,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+  }
+}
+
+function gitOk(repo: string, args: string[]): boolean {
+  return spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(GIT_TIMEOUT_MS)).status === 0
+}
+
+function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
+  if (!existsSync(join(repo, '.git'))) return Promise.reject(new GitError(`Not a git repository: ${repo}`))
+  return new Promise((resolveGit, reject) => {
+    execFile(gitBin(), ['-C', repo, ...args], spawnOptions(timeout), (error, stdout, stderr) => {
+      if (error) reject(new GitError((stderr || stdout || error.message).trim()))
+      else resolveGit(stdout)
+    })
+  })
+}
+
+function git(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
+  if (!existsSync(join(repo, '.git'))) throw new GitError(`Not a git repository: ${repo}`)
+  // shortcut: mutations and repo detail still use spawnSync and block the worker per call; move them to gitAsync if a slow repo stalls other requests
+  const result = spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(timeout))
+  if (result.error) throw new GitError(result.error.message)
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || `git ${args[0]} failed`).trim()
+    throw new GitError(detail)
+  }
+  return result.stdout
+}

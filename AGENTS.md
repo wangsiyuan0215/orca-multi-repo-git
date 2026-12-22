@@ -1,0 +1,183 @@
+# AGENTS.md — Multi-Repo Git (Orca plugin)
+
+Agent-facing context for this repo.
+
+## What this is
+
+Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, commit, and branches for every Git repo in the focused workspace, laid out like Cursor / VS Code Source Control plus GitLens' branch view.
+
+- **Plugin name:** Multi-Repo Git (`orca-plugin.json` `name`)
+- **Plugin id:** `multi-repo-git` (panel id `multi-repo-git`); loaded locally as `local.multi-repo-git` (Orca names the publisher after the install source: GitHub/GitLab owner, or `local` for a folder)
+- **Current version:** see `orca-plugin.json` (do not hardcode here)
+- **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
+- **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
+- **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. No telemetry.
+
+## Business problem
+
+Orca's built-in Source Control covers one repo. Workspaces here hold a parent repo plus many nested repos/submodules (e.g. a monorepo-style folder with a dozen child repos). The user wants, in one panel:
+
+1. Every repo's changes, commit box, and Cursor-order actions (sync, pull, commit, refresh, ⋯ more)
+2. A Repositories pane with local / remote / stash / tag tabs, commit history (paged), and per-commit files
+3. GitLens-style right-click menus on repos and branches for the git operations that make sense locally
+4. Theme (light/dark) and language (zh / en) that follow Orca
+
+## Architecture (one sentence)
+
+`panel.js` polls the worker every 4 s → `worker.ts` resolves the focused local workspace, scans it for repos (cached), and runs `git` only inside repos that scan returned → the panel re-renders only when the data changed.
+
+```text
+┌──────────────────────────────┐   orca.plugin.request('scm.*')   ┌──────────────────────────────┐
+│ src/panel.html (sandboxed UI) │ ───────────────────────────────► │ src/worker.ts (trusted)       │
+│  state → render() DOM         │ ◄─────────────────────────────── │  locateWorkspace / knownRepos │
+│  orca.storage, orca.locale    │   'scm.changed' (panels.post)    │  withRepo → lock → git.ts     │
+└──────────────────────────────┘                                   └──────────────┬───────────────┘
+                                                                                  │ spawnSync / execFile
+                                                                          real git binary (git --exec-path)
+```
+
+### Source map
+
+| File                 | Responsibility                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `orca-plugin.json`   | Manifest: one panel `multi-repo-git`, worker `src/worker.ts`, capabilities                         |
+| `src/protocol.ts`    | The panel ↔ worker contract (`PluginRequests` / `PluginPanelEvents`); both sides read it           |
+| `src/worker.ts`      | Request handlers, workspace resolution, repo-list cache, per-repo lock, input validation          |
+| `src/git.ts`         | All git calls: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`          |
+| `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
+| `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
+| `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and `panel.js`                                   |
+| `src/panel.css`      | All panel styles, theme variables, animations                                                      |
+| `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
+| `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
+| `docs/images/`       | README / listing screenshots, made from a fake demo workspace only                                 |
+| `.orca/`             | Generated typings (`orca plugin types`), local screenshots, `demo-child` nested repo for manual testing — git-ignored |
+
+## Worker requests (contract in `src/protocol.ts`)
+
+| Request              | What it does                                                                 |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `scm.snapshot`       | Focused workspace + one `git status` summary per repo (parallel, 8 lanes)     |
+| `scm.ui`             | Chrome icons, view mode, AI toggle, folder/file icons                        |
+| `scm.repo`           | Files (status), branches/remotes/tags (one `for-each-ref`), stashes          |
+| `scm.commits`        | `{ commits, more }`, 10 per page (`COMMIT_PAGE`), `skip` for "Load more"                      |
+| `scm.commitFiles`    | Files of a commit or stash                                                   |
+| `scm.commitInfo`     | Hover card: author, full message, refs, file/line stats (merges vs 1st parent) |
+| `scm.stage/unstage/stageAll/discard/discardAll/commit/pull/fetch/push/sync/checkout` | The basic actions |
+| `scm.op`             | Allowlisted branch/tag/stash ops (`GIT_OPS` in `git.ts`): pullBranch, setUpstream, merge, rebase, reset (mixed), rename/delete/create branch, create/delete tag, stash push/apply/pop/drop, force push (`--force-with-lease`), revert |
+| `scm.patch`          | `git format-patch -1 --stdout` (or `stash show -p`) for "Create Patch…"       |
+| `scm.generate`       | AI commit message with Orca's configured agent, model and agentArgs         |
+| `scm.generateStop`   | Kills the running commit-message agent for that repo                         |
+| `scm.open`           | Opens a file in Orca's editor (`editor.open`)                                |
+
+Every mutation returns the fresh `ScmRepoDetail` and posts `scm.changed`.
+
+## Performance contract (measured 2026-12-22)
+
+Baseline one poll (15 repos expanded, 40 dirty files each, + one commit list): **22.4 s → 0.22 s**. Keep it there:
+
+- **Never spawn `/usr/bin/git` directly.** On macOS it is an xcrun shim (~32 ms per spawn vs ~3 ms). `gitBin()` resolves the real binary once via `git --exec-path`; route every git call through `git()` / `gitAsync()` / `gitOk()`.
+- **Requests must not build a snapshot.** `requireLocalWorkspace` only resolves the workspace; `withRepo` checks against `knownRepos()` (30 s TTL, forced re-walk only when a path is unknown).
+- One `git status` per repo for summaries (upstream comes from the `-b` header); one `for-each-ref` for all refs. Do not add per-repo git calls to the poll path without measuring.
+- Icons are cached by basename; settings re-read at most every 2 s.
+- The panel skips `render()` when the JSON of its data is unchanged (minute bucket included so relative times refresh).
+
+To re-measure: temporarily add a `src/zz-bench.test.ts` that builds a synthetic workspace and times `scm.snapshot` + `scm.repo` per repo through `mountWorker`; delete it afterwards (it adds ~40 s to `orca plugin test`).
+
+## Develop & verify
+
+```bash
+O=/Applications/Orca.app/Contents/Resources/bin/orca   # `orca` is not on PATH on this machine
+$O plugin validate .
+$O plugin test .        # orca/testing, must stay green
+$O plugin check .
+$O plugin dev watch .   # load + stream logs/reloads (interactive)
+```
+
+Panel script has no type check: after editing `src/panel.js`, at least syntax-check it:
+
+```bash
+node --check src/panel.js
+```
+
+`npx -p typescript tsc --noEmit -p .` reports missing `@types/node` (no `package.json` here); filter those out, anything else is real.
+
+New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `panel.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
+
+## Local sync (Orca dev plugin)
+
+The folder is loaded into Orca as the development plugin `local.multi-repo-git` (`$O plugin list` shows `running  trusted-worker, dev`).
+
+**After any code change that affects the running plugin** (panel, worker, manifest), agents must reload it end-to-end — do not wait for the user to say 同步:
+
+1. `$O plugin validate .` and `$O plugin test .` pass.
+2. `$O plugin dev reload .` — if the manifest's capabilities changed, Orca asks for `--approve <fingerprint>`; show the fingerprint to the user instead of approving silently.
+3. Optionally `$O plugin shot . --panel multi-repo-git --theme light|dark --out .orca/shots/<name>.png` to look at the result.
+4. If the panel still shows old UI, tell the user once to reopen the panel / reload; do not restart Orca yourself.
+
+Rules:
+
+- Docs-only edits (`AGENTS.md`, comments) do not require a reload.
+- Plugin logs: `$O plugin logs local.multi-repo-git`.
+- `.orca/demo-child` is a nested repo for manual multi-repo testing; never commit it (`.orca/` is ignored).
+
+## Publish
+
+Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plugin` (lists it on onorca.dev). Release = bump `version` + CHANGELOG section in one commit, push, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. `$O plugin release-entry .` prints the community-catalog entry (`stablyai/orca-community-plugins`) for the committed HEAD. Commits use the personal email `siyuan0215@gmail.com` (repo-local git config).
+
+**Release constraint (required before every publish):**
+
+1. **CHANGELOG / catalog / GitHub Release notes = plugin user-facing only.** Newest first: `## <version> — <date>`, grouped `### Features` / `### Bug Fixes` / `### Improvements` (omit empty groups).
+2. **Do not** put non-plugin work in `CHANGELOG.md`: CI, AGENTS/docs-for-agents, publish plumbing, repo hygiene, internal refactors with no UX change.
+3. **Tooling-only changes get no version bump and no release.**
+4. If the pitch changes, update `orca-plugin.json` `description` and `README.md` together.
+5. Bump `orca-plugin.json` `version` and write the CHANGELOG section in the same release commit.
+6. **Before any real publish, the user must confirm the CHANGELOG content.** Show the proposed section and wait for explicit approval. Local `dev reload` is not a publish.
+
+## Pending decisions / open questions
+
+- SSH / WSL workspaces are refused (`isLocalHost`); remote support is out of scope for now.
+- The ⋯ / right-click menus implement git operations only. Not implemented on purpose: worktrees (Orca owns them), PRs, AI changelog/explain, open on remote, all Compare/diff views, Share/Copy/Favorites, terminal, commit graph, search.
+- Chinese covers `zh*` locales with Simplified text only.
+
+## Coding conventions for agents
+
+- **Smallest correct diff.** No new deps (there is no `package.json`), no abstractions, no drive-by refactors.
+- Worker/git code: TypeScript, strict typings from `.orca/types`; types shared with the panel live in `src/protocol.ts`.
+- Panel: plain JS in `panel.js`, DOM built with `createElement` + `textContent` (never inject repo/branch/file names as HTML; `innerHTML` only for SVG from `icons.ts`). Style only with `--orca-*` theme variables; colours Orca does not provide (push green) are defined per `:root` / `:root.dark`.
+- Native dialogs: `confirm()` works in the panel; `prompt()` does not (Electron). Use `askText()` (inline input in the menu) for names.
+- Expand/collapse motion: set `state.toggled` to the toggled key; `twist(open, key)` / `enter(el, key)` animate only that element so polling re-renders do not replay animations. Honour `prefers-reduced-motion`.
+- Leave one runnable check for non-trivial logic in the matching `*.test.ts`.
+
+## Boundaries — do not
+
+- Do not pass arbitrary git arguments from the panel. New operations go into `GIT_OPS` / `runOp` with every ref validated by `safeRef` (blocks `-`-prefixed refs, `..`, whitespace) and file paths by `safeRepoFile`.
+- Do not run git outside repos returned by the workspace scan (`withRepo`), or on SSH/WSL workspaces.
+- Destructive actions (discard, reset, delete branch/tag, drop stash, force push) must confirm in the panel first; force push stays `--force-with-lease`.
+- Do not read or write Orca's profile database except the read-only settings query in `icons.ts`.
+- Do not restart Orca or approve plugin capabilities on the user's behalf.
+- Do not commit `.orca/`, secrets, or screenshots of private repos.
+- Do not put CI / AGENTS / non-UX changes into `CHANGELOG.md`, and do not publish before the user confirms the CHANGELOG.
+
+## Quick change recipes
+
+| Goal                                   | Touch                                                                 |
+| -------------------------------------- | --------------------------------------------------------------------- |
+| Repo header buttons / order            | `repoHead()` in `src/panel.js`                                        |
+| ⋯ / right-click menus                  | `repoMenu()`, `refMenu()`, `commitMenu()`, `stashActions()` in `panel.js`; ops in `runOp()` (`git.ts`) + `GitOp` (`protocol.ts`) |
+| Branch row look (counts, ⇄, colours)   | `refRow()`, `syncCounts()`, `syncState()`, `.ref.*` CSS                |
+| Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in panel  |
+| File status parsing                    | `parsePorcelain()` / `STATUS_ARGS` in `git.ts`                         |
+| Repo discovery / cache                 | `findRepos()` (`git.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`worker.ts`) |
+| Strings / language                     | `ZH` dictionary + `t()` in `panel.js`                                  |
+| Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
+| File icons                             | `src/icons.ts`                                                         |
+| AI commit message                      | `src/commit-ai.ts`                                                     |
+
+## Known ceilings (intentional, see `shortcut:` comments)
+
+- Repo detail and mutations still use `spawnSync`, so one slow repo blocks other requests while it runs.
+- `findRepos` walks the whole workspace, skipping only `.git` and `node_modules`; new nested repos appear within 30 s.
+- Every changed file carries its icon SVG in each poll; switch to an icon map if a huge change set nears the 1 MiB worker result.
+- The panel rebuilds the DOM on each data change (no diffing); collapsing has no exit animation.
+- Polling every 4 s; Orca has no git status event.

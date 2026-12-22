@@ -1,0 +1,145 @@
+// The panel <-> worker contract, declared once: src/panel.js and src/worker.ts both read it.
+export {}
+
+export type FileGroup = 'conflict' | 'staged' | 'changes' | 'untracked'
+
+export type ScmIcon = { svg: string; lucide: boolean }
+
+export type ScmFile = {
+  path: string
+  group: FileGroup
+  label: string
+  icon?: ScmIcon
+}
+
+export type ScmRepoSummary = {
+  path: string
+  name: string
+  rel: string
+  parentRel: string | null
+  branch: string
+  upstream: string | null
+  ahead: number
+  behind: number
+  dirty: number
+}
+
+export type ScmBranch = {
+  name: string
+  current: boolean
+  upstream: string | null
+  ahead: number
+  behind: number
+  committedAt: number | null
+}
+
+export type ScmRef = {
+  name: string
+  committedAt: number | null
+}
+
+export type ScmStash = {
+  name: string
+  subject: string
+  committedAt: number | null
+}
+
+export type ScmCommit = {
+  hash: string
+  subject: string
+  committedAt: number | null
+}
+
+export type ScmCommitInfo = {
+  hash: string
+  author: string
+  email: string
+  committedAt: number | null
+  refs: string[]
+  message: string
+  added: number
+  modified: number
+  deleted: number
+  insertions: number
+  deletions: number
+}
+
+export type ScmCommitPage = {
+  commits: ScmCommit[]
+  more: boolean
+}
+
+export type ScmSnapshot = {
+  unsupported: string | null
+  workspaceId: string | null
+  workspacePath: string | null
+  repos: ScmRepoSummary[]
+}
+
+export type ScmRepoDetail = {
+  path: string
+  files: ScmFile[]
+  branches: ScmBranch[]
+  remotes: ScmRef[]
+  tags: ScmRef[]
+  stashes: ScmStash[]
+}
+
+export type ScmUi = {
+  chrome: Record<string, string>
+  viewMode: 'list' | 'tree'
+  ai: boolean
+  file: ScmIcon
+  folder: ScmIcon
+  folderOpen: ScmIcon
+}
+
+export type RefKind = 'local' | 'remote' | 'tag' | 'stash'
+
+export type GitOp =
+  | 'pullBranch'
+  | 'setUpstream'
+  | 'merge'
+  | 'rebase'
+  | 'reset'
+  | 'renameBranch'
+  | 'deleteBranch'
+  | 'createBranch'
+  | 'createTag'
+  | 'deleteTag'
+  | 'stash'
+  | 'stashApply'
+  | 'stashPop'
+  | 'stashDrop'
+  | 'forcePush'
+  | 'revert'
+
+declare module 'orca' {
+  interface PluginRequests {
+    'scm.snapshot': { output: ScmSnapshot }
+    'scm.ui': { output: ScmUi }
+    'scm.repo': { input: { path: string }; output: ScmRepoDetail }
+    'scm.stage': { input: { path: string; file: string }; output: ScmRepoDetail }
+    'scm.unstage': { input: { path: string; file: string }; output: ScmRepoDetail }
+    'scm.stageAll': { input: { path: string; files: string[] }; output: ScmRepoDetail }
+    'scm.discard': { input: { path: string; file: string; group: FileGroup }; output: ScmRepoDetail }
+    'scm.discardAll': { input: { path: string; files: { path: string; group: FileGroup }[] }; output: ScmRepoDetail }
+    'scm.commit': { input: { path: string; message: string }; output: ScmRepoDetail }
+    'scm.generate': { input: { path: string }; output: { message: string } }
+    'scm.generateStop': { input: { path: string }; output: { stopped: boolean } }
+    'scm.pull': { input: { path: string }; output: ScmRepoDetail }
+    'scm.fetch': { input: { path: string }; output: ScmRepoDetail }
+    'scm.push': { input: { path: string; branch?: string }; output: ScmRepoDetail }
+    'scm.sync': { input: { path: string }; output: ScmRepoDetail }
+    'scm.op': { input: { path: string; op: GitOp; ref?: string; name?: string }; output: ScmRepoDetail }
+    'scm.checkout': { input: { path: string; branch: string; kind?: RefKind }; output: ScmRepoDetail }
+    'scm.commits': { input: { path: string; ref: string; skip?: number }; output: ScmCommitPage }
+    'scm.commitFiles': { input: { path: string; hash: string }; output: ScmFile[] }
+    'scm.commitInfo': { input: { path: string; hash: string }; output: ScmCommitInfo }
+    'scm.patch': { input: { path: string; hash: string }; output: { patch: string } }
+    'scm.open': { input: { path: string; file: string }; output: { opened: true } }
+  }
+  interface PluginPanelEvents {
+    'scm.changed': { workspaceId: string | null }
+  }
+}

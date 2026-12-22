@@ -1,0 +1,139 @@
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import * as main from './worker'
+
+function git(cwd: string, args: string[]): void {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  if (result.status !== 0) throw new Error(result.stderr || result.stdout)
+}
+
+function initRepo(dir: string): void {
+  git(dir, ['init', '-b', 'main'])
+  git(dir, ['config', 'user.email', 'git@example.test'])
+  git(dir, ['config', 'user.name', 'Git Test'])
+  writeFileSync(join(dir, 'README.md'), 'hello\n')
+  git(dir, ['add', 'README.md'])
+  git(dir, ['commit', '-m', 'init'])
+}
+
+test('lists local repos in the focused workspace and refuses unknown paths', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-worker-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    const host = mockHost({
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws1',
+          branch: 'main',
+          displayName: 'demo',
+          terminals: []
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws1',
+              kind: 'worktree',
+              name: 'demo',
+              path: root,
+              branch: 'main',
+              hostId: 'local'
+            }
+          ],
+          truncated: false
+        },
+        'editor.open': { opened: true }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    const snap = await worker.request('scm.snapshot')
+    assert.equal(snap.unsupported, null)
+    assert.equal(snap.repos.length, 1)
+    assert.equal(snap.repos[0]?.dirty, 1)
+
+    const ui = await worker.request('scm.ui')
+    assert.equal(typeof ui.chrome['refresh-cw'], 'string')
+    assert.equal(ui.viewMode === 'list' || ui.viewMode === 'tree', true)
+
+    const detail = await worker.request('scm.repo', { path: root })
+    assert.equal(detail.files[0]?.group, 'untracked')
+    assert.equal(typeof detail.files[0]?.icon?.svg, 'string')
+    assert.equal(Array.isArray(detail.remotes), true)
+    assert.equal(Array.isArray(detail.tags), true)
+    assert.equal(Array.isArray(detail.stashes), true)
+
+    const { commits } = await worker.request('scm.commits', { path: root, ref: 'main' })
+    assert.equal(commits[0]?.subject, 'init')
+    const files = await worker.request('scm.commitFiles', { path: root, hash: commits[0]?.hash ?? '' })
+    assert.equal(files.some((file) => file.path === 'README.md'), true)
+
+    await worker.request('scm.stageAll', { path: root, files: ['notes.txt'] })
+    const staged = await worker.request('scm.repo', { path: root })
+    assert.equal(staged.files[0]?.group, 'staged')
+    await worker.request('scm.discard', { path: root, file: 'notes.txt', group: 'staged' })
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    await worker.request('scm.stage', { path: root, file: 'notes.txt' })
+    await worker.request('scm.commit', { path: root, message: 'add notes' })
+    const clean = await worker.request('scm.repo', { path: root })
+    assert.equal(clean.files.length, 0)
+    assert.equal(worker.posts.at(-1)?.event, 'scm.changed')
+
+    let refused = false
+    try {
+      await worker.request('scm.repo', { path: '/tmp' })
+    } catch {
+      refused = true
+    }
+    assert.equal(refused, true)
+
+    let escaped = false
+    try {
+      await worker.request('scm.stage', { path: root, file: '../secret' })
+    } catch {
+      escaped = true
+    }
+    assert.equal(escaped, true)
+
+    const opened = await worker.request('scm.open', { path: root, file: 'README.md' })
+    assert.equal(opened.opened, true)
+    assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws1', path: 'README.md' }])
+    assert.deepEqual(worker.refusals, [])
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('marks SSH workspaces unsupported', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.readContext': {
+        workspaceId: 'ws2',
+        branch: 'main',
+        displayName: 'remote',
+        terminals: []
+      },
+      'workspace.list': {
+        workspaces: [
+          {
+            id: 'ws2',
+            kind: 'worktree',
+            name: 'remote',
+            path: '/home/me/repo',
+            branch: 'main',
+            hostId: 'ssh:box'
+          }
+        ],
+        truncated: false
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  const snap = await worker.request('scm.snapshot')
+  assert.equal(snap.unsupported, 'SSH and WSL workspaces are not supported.')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})

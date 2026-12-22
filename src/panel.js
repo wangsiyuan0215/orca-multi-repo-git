@@ -1,0 +1,1530 @@
+const POLL_MS = 4000
+const LOCALE = orca.locale || navigator.language || 'en'
+const ZH = {
+  'Merge Changes': '合并更改',
+  'Staged Changes': '暂存的更改',
+  Changes: '更改',
+  Repositories: '仓库',
+  Local: '本地',
+  Remote: '远程',
+  Stash: '储藏',
+  Tag: '标签',
+  'Loading…': '加载中…',
+  'Loading files…': '正在加载文件…',
+  'Loading branches…': '正在加载分支…',
+  'Loading commits…': '正在加载提交…',
+  'No Git repositories in this workspace.': '此工作区中没有 Git 仓库。',
+  'No changes': '没有更改',
+  'No remote branches': '没有远程分支',
+  'No tags': '没有标签',
+  'No stashes': '没有储藏',
+  'No branches yet': '还没有分支',
+  'No commits': '没有提交',
+  'Load more': '加载更多',
+  'No files': '没有文件',
+  'List view': '以列表形式查看',
+  'Tree view': '以树形式查看',
+  'Expand All': '全部展开',
+  'Collapse All': '全部折叠',
+  Refresh: '刷新',
+  'Refresh repositories': '刷新仓库',
+  'Resize branches': '调整分支区域大小',
+  'More Actions…': '更多操作…',
+  Commit: '提交',
+  'Commit {0}': '提交 {0}',
+  'Sync Changes': '同步更改',
+  'Sync {0}': '同步 {0}',
+  'Pull {0}': '拉取 {0}',
+  'Push {0}': '推送 {0}',
+  'Fetch {0}': '抓取 {0}',
+  'Refresh {0}': '刷新 {0}',
+  'Checkout {0}': '签出 {0}',
+  Pull: '拉取',
+  Push: '推送',
+  Fetch: '抓取',
+  Sync: '同步',
+  'Checkout to…': '签出到…',
+  'Stage All Changes': '暂存所有更改',
+  'Discard All Changes': '放弃所有更改',
+  'Push (force)': '推送（强制）',
+  'Force push {0}? Remote commits missing locally will be lost.': '强制推送 {0}？远程有而本地没有的提交将丢失。',
+  'Stash All Changes…': '储藏所有更改…',
+  'Stash message (optional)': '储藏消息（可选）',
+  'Apply / Pop a Stash…': '应用 / 弹出储藏…',
+  'Apply Stash': '应用储藏',
+  'Pop Stash': '弹出储藏',
+  'Drop Stash': '删除储藏',
+  'Drop {0}? This cannot be undone.': '删除 {0}？此操作无法撤销。',
+  'Switch to Branch': '切换到分支',
+  'Change Upstream…': '更改上游…',
+  'Upstream branch': '上游分支',
+  'Merge Branch into Current Branch': '将分支合并到当前分支',
+  'Rebase Current Branch onto Branch': '将当前分支变基到此分支',
+  'Reset Current Branch to Tip': '将当前分支重置到此处',
+  'Reset the current branch to {0}? Working tree changes are kept.': '将当前分支重置到 {0}？工作区更改会保留。',
+  'Rename Branch…': '重命名分支…',
+  'Branch name': '分支名称',
+  'Delete Branch': '删除分支',
+  'Delete branch {0}?': '删除分支 {0}？',
+  'Delete Tag': '删除标签',
+  'Delete tag {0}?': '删除标签 {0}？',
+  'Create Branch…': '创建分支…',
+  'New branch name': '新分支名称',
+  'Create Tag…': '创建标签…',
+  'Revert Commit…': '还原提交…',
+  'Revert commit {0}?': '还原提交 {0}？',
+  'Reset Current Branch to Here…': '将当前分支重置到此处…',
+  'Rebase Current Branch onto Here…': '将当前分支变基到此处…',
+  'Rebase the current branch onto {0}?': '将当前分支变基到 {0}？',
+  'Checkout Commit…': '签出提交…',
+  'Check out {0}? HEAD will be detached.': '签出 {0}？HEAD 将处于分离状态。',
+  'Create Patch…': '创建补丁…',
+  'Invalid commit.': '无效的提交。',
+  'Tag name': '标签名称',
+  'Branch has no upstream.': '分支没有上游。',
+  'Invalid ref name.': '无效的引用名称。',
+  'Invalid stash.': '无效的储藏。',
+  'Stage {0}': '暂存 {0}',
+  'Unstage {0}': '取消暂存 {0}',
+  'Discard {0}': '放弃 {0}',
+  'Discard changes in {0}? This cannot be undone.': '放弃 {0} 中的更改？此操作无法撤销。',
+  'Discard all changes? This cannot be undone.': '放弃所有更改？此操作无法撤销。',
+  'Message (⌘↵ to commit on "{0}")': '消息（⌘↵ 在“{0}”上提交）',
+  'Commit message for {0}': '{0} 的提交消息',
+  'Generate commit message for {0}': '为 {0} 生成提交消息',
+  'Stop generating': '停止生成',
+  '{0} files': '{0} 个文件',
+  '{0} additions': '{0} 行新增',
+  '{0} deletions': '{0} 行删除',
+  'A commit message is already being generated.': '提交消息正在生成中。',
+  'No workspace is focused.': '没有聚焦的工作区。',
+  'The focused workspace is not listed.': '未找到当前聚焦的工作区。',
+  'SSH and WSL workspaces are not supported.': '不支持 SSH 和 WSL 工作区。',
+  'Nothing to commit.': '没有可提交的内容。',
+  'Commit message is empty.': '提交消息为空。',
+  'Nothing to stage.': '没有可暂存的内容。',
+  'Nothing to discard.': '没有可放弃的内容。'
+}
+const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
+const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
+
+function t(key, ...args) {
+  return (DICT[key] || key).replace(/\{(\d+)\}/g, (_, index) => args[index] ?? '')
+}
+
+const GROUPS = [
+  ['conflict', 'Merge Changes'],
+  ['staged', 'Staged Changes'],
+  ['changes', 'Changes'],
+  ['untracked', 'Changes']
+]
+const TABS = [
+  ['local', 'Local', 'git-branch'],
+  ['remote', 'Remote', 'cloud'],
+  ['stash', 'Stash', 'archive'],
+  ['tag', 'Tag', 'tag']
+]
+
+const state = {
+  snapshot: null,
+  uiChrome: null,
+  details: {},
+  commits: {},
+  files: {},
+  ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280 },
+  messages: {},
+  generating: {},
+  selected: '',
+  busy: false,
+  error: ''
+}
+
+const app = document.getElementById('app')
+const errorEl = document.getElementById('error')
+
+orca.plugin.on('scm.changed', () => refresh(true))
+orca.on('workspace.changed', () => refresh(true))
+setInterval(() => {
+  if (!state.busy && !document.hidden) void refresh(false)
+}, POLL_MS)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !state.busy) void refresh(false)
+})
+void refresh(true)
+
+async function refresh(force) {
+  if (state.busy && !force) return
+  setBusy(true, force)
+  try {
+    if (!state.uiChrome) state.uiChrome = await orca.plugin.request('scm.ui')
+    const snapshot = await orca.plugin.request('scm.snapshot')
+    const workspaceChanged = state.snapshot?.workspaceId !== snapshot.workspaceId
+    state.snapshot = snapshot
+    if (workspaceChanged) await loadUi(snapshot.workspaceId)
+    if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
+    if (snapshot.unsupported) {
+      state.details = {}
+      render(force)
+      return
+    }
+    const only = snapshot.repos.length === 1 ? snapshot.repos[0] : null
+    const openPaths = snapshot.repos
+      .filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
+      .map((repo) => repo.path)
+    await Promise.all(openPaths.map((path) => loadRepo(path)))
+    const known = new Set(snapshot.repos.map((repo) => repo.path))
+    await Promise.all(
+      Object.keys(state.ui.open)
+        .filter((key) => state.ui.open[key] && key.startsWith('r:') && known.has(splitKey(key.slice(2))[0]))
+        .map((key) => loadCommits(key.slice(2)).catch(() => {
+          state.ui.open[key] = false
+        }))
+    )
+    await Promise.all(
+      Object.keys(state.ui.open)
+        .filter((key) => state.ui.open[key] && key.startsWith('k:') && known.has(splitKey(key.slice(2))[0]))
+        .map((key) => loadCommitFiles(key.slice(2)).catch(() => {
+          state.ui.open[key] = false
+        }))
+    )
+    state.error = ''
+  } catch (error) {
+    state.error = error.message || String(error)
+  } finally {
+    setBusy(false)
+    render(force)
+  }
+}
+
+async function loadUi(workspaceId) {
+  state.ui = {
+    changes: true,
+    branches: true,
+    open: {},
+    viewMode: state.uiChrome?.viewMode || 'list',
+    tab: 'local',
+    branchesH: 280
+  }
+  if (!workspaceId) return
+  const stored = await orca.storage.get(uiKey(workspaceId))
+  if (stored && typeof stored === 'object') {
+    state.ui = {
+      changes: stored.changes !== false,
+      branches: stored.branches !== false,
+      open: migrateOpen(stored.open && typeof stored.open === 'object' ? stored.open : {}),
+      viewMode: stored.viewMode === 'tree' ? 'tree' : stored.viewMode === 'list' ? 'list' : state.ui.viewMode,
+      tab: TABS.some((item) => item[0] === stored.tab) ? stored.tab : 'local',
+      branchesH: typeof stored.branchesH === 'number' ? stored.branchesH : 280
+    }
+  } else if (state.snapshot?.repos[0]) {
+    state.ui.open['c:' + state.snapshot.repos[0].path] = true
+    state.ui.open['b:' + state.snapshot.repos[0].path] = true
+  }
+}
+
+async function saveUi() {
+  const id = state.snapshot?.workspaceId
+  if (!id) return
+  await orca.storage.set(uiKey(id), state.ui)
+}
+
+function uiKey(workspaceId) {
+  return 'scm-ui:' + workspaceId
+}
+
+function isOpen(kind, path) {
+  return state.ui.open[kind + ':' + path] === true
+}
+
+async function toggle(kind, path) {
+  const key = kind + ':' + path
+  state.ui.open[key] = kind === 'g' ? state.ui.open[key] === false : !state.ui.open[key]
+  state.toggled = key
+  if (kind === 'r' || kind === 'k') state.selected = key
+  await saveUi()
+  if (kind !== 'g' && state.ui.open[key]) {
+    try {
+      if (kind === 'r') await loadCommits(path)
+      else if (kind === 'k') await loadCommitFiles(path)
+      else await loadRepo(path)
+      state.error = ''
+    } catch (error) {
+      state.error = error.message || String(error)
+    }
+  }
+  render(true)
+}
+
+async function loadRepo(path) {
+  state.details[path] = await orca.plugin.request('scm.repo', { path })
+}
+
+async function loadCommits(key, more) {
+  const path = key.slice(0, key.indexOf('|'))
+  const rest = key.slice(key.indexOf('|') + 1)
+  const ref = rest.includes('|') ? rest.slice(rest.indexOf('|') + 1) : rest
+  const loaded = state.commits[key]
+  if (more) {
+    const page = await orca.plugin.request('scm.commits', { path, ref, skip: loaded.commits.length })
+    state.commits[key] = { commits: [...loaded.commits, ...page.commits], more: page.more }
+    return
+  }
+  const first = await orca.plugin.request('scm.commits', { path, ref })
+  if (loaded && loaded.commits[0]?.hash === first.commits[0]?.hash) return
+  state.commits[key] = first
+}
+
+async function loadCommitFiles(key) {
+  const path = key.slice(0, key.indexOf('|'))
+  const hash = key.slice(key.lastIndexOf('|') + 1)
+  state.files[key] = await orca.plugin.request('scm.commitFiles', { path, hash })
+}
+
+function refKey(repo, item) {
+  return repo.path + '|' + item.kind + '|' + item.name
+}
+
+function migrateOpen(open) {
+  const next = { ...open }
+  for (const key of Object.keys(open)) {
+    if (!key.startsWith('r:')) continue
+    const raw = key.slice(2)
+    const cut = raw.indexOf('|')
+    if (cut < 0 || raw.slice(cut + 1).includes('|')) continue
+    next['r:' + raw.slice(0, cut) + '|local|' + raw.slice(cut + 1)] = open[key]
+  }
+  return next
+}
+
+function splitKey(key) {
+  const cut = key.indexOf('|')
+  return cut < 0 ? [key, ''] : [key.slice(0, cut), key.slice(cut + 1)]
+}
+
+async function run(path, name, input, timeoutMs) {
+  setBusy(true, true)
+  render(true)
+  try {
+    state.details[path] = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
+    state.snapshot = await orca.plugin.request('scm.snapshot')
+    state.commits = {}
+    state.files = {}
+    cardCache = {}
+    state.error = ''
+  } catch (error) {
+    state.error = error.message || String(error)
+  } finally {
+    setBusy(false)
+    render(true)
+  }
+}
+
+function typing() {
+  const el = document.activeElement
+  return el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')
+}
+
+let renderedData = ''
+
+function render(force) {
+  if (!force && typing()) return
+  const data = JSON.stringify([Math.floor(Date.now() / 60000), state.snapshot, state.details, state.commits, state.files, state.error])
+  if (!force && data === renderedData) return
+  renderedData = data
+  if (force) queueMicrotask(() => (state.toggled = null))
+  hideTip()
+  const snapshot = state.snapshot
+  errorEl.hidden = !state.error
+  errorEl.textContent = t(state.error)
+  const scroll = [...app.querySelectorAll('.pane-body')].map((el) => [el.parentElement.className.split(' ')[1], el.scrollTop])
+  app.replaceChildren()
+  queueMicrotask(() => {
+    for (const [key, top] of scroll) {
+      const el = app.querySelector('.pane.' + key + ' > .pane-body')
+      if (el) el.scrollTop = top
+    }
+  })
+  document.documentElement.style.setProperty('--branches-h', Math.max(120, state.ui.branchesH) + 'px')
+  if (!snapshot) {
+    app.append(empty(t('Loading…')))
+    return
+  }
+  if (snapshot.unsupported) {
+    app.append(empty(t(snapshot.unsupported)))
+    return
+  }
+  if (snapshot.repos.length === 0) {
+    app.append(empty(t('No Git repositories in this workspace.')))
+    return
+  }
+  app.append(pane('changes', t('Changes'), snapshot, renderChanges))
+  if (state.ui.changes && state.ui.branches) app.append(sash())
+  app.append(pane('branches', t('Repositories'), snapshot, renderBranches))
+}
+
+function pane(key, title, snapshot, body) {
+  const wrap = document.createElement('section')
+  wrap.className = 'pane ' + key + (state.ui[key] ? ' open' : ' collapsed')
+  if (key === 'branches' && state.ui.branches && !state.ui.changes) wrap.classList.add('fill')
+  const head = document.createElement('div')
+  head.className = 'pane-head'
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(state.ui[key]))
+  toggleBtn.append(twist(state.ui[key], 'p:' + key), text(title))
+  if (key !== 'branches') toggleBtn.append(badge(sectionCount(snapshot)))
+  else {
+    const tab = document.createElement('span')
+    tab.className = 'muted pane-tab'
+    tab.textContent = '· ' + t((TABS.find((item) => item[0] === state.ui.tab) || TABS[0])[1])
+    toggleBtn.append(tab)
+  }
+  toggleBtn.addEventListener('click', () => {
+    const before = [...app.querySelectorAll('.pane')].map((el) => el.getBoundingClientRect().height)
+    state.ui[key] = !state.ui[key]
+    state.toggled = 'p:' + key
+    render(true)
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      app.querySelectorAll('.pane').forEach((el, index) => {
+        const after = el.getBoundingClientRect().height
+        if (before[index] === undefined || Math.abs(before[index] - after) < 1) return
+        el.animate(
+          [
+            { flex: 'none', height: before[index] + 'px' },
+            { flex: 'none', height: after + 'px' }
+          ],
+          { duration: 200, easing: 'ease-out' }
+        )
+      })
+    }
+    saveUi()
+  })
+  head.append(toggleBtn)
+  const actions = document.createElement('div')
+  actions.className = 'head-actions'
+  if (key === 'changes') {
+    const expanded = changesExpanded(snapshot)
+    actions.append(
+      iconBtn(chrome(expanded ? 'chevrons-down-up' : 'chevrons-up-down'), t(expanded ? 'Collapse All' : 'Expand All'), () =>
+        setChangesExpanded(snapshot, !expanded)
+      ),
+      iconBtn(chrome(state.ui.viewMode === 'tree' ? 'list' : 'list-tree'), t(state.ui.viewMode === 'tree' ? 'List view' : 'Tree view'), async () => {
+        state.ui.viewMode = state.ui.viewMode === 'tree' ? 'list' : 'tree'
+        await saveUi()
+        render(true)
+      }),
+      spinBtn(t('Refresh'), () => refresh(true))
+    )
+    if (snapshot.repos.length === 1) actions.append(moreBtn(snapshot.repos[0]))
+  } else {
+    if (state.ui.branches) {
+      for (const [id, label, icon] of TABS) {
+        const tab = iconBtn(chrome(icon), t(label), async () => {
+          state.ui.tab = id
+          await saveUi()
+          render(true)
+        })
+        tab.classList.add('tab')
+        tab.classList.toggle('active', state.ui.tab === id)
+        tab.setAttribute('aria-pressed', String(state.ui.tab === id))
+        actions.append(tab)
+      }
+    }
+    actions.append(spinBtn(t('Refresh repositories'), () => refresh(true)))
+  }
+  head.append(actions)
+  wrap.append(head)
+  if (state.ui[key]) {
+    const bodyEl = document.createElement('div')
+    bodyEl.className = 'pane-body'
+    enter(bodyEl, 'p:' + key)
+    bodyEl.append(body(snapshot))
+    wrap.append(bodyEl)
+  }
+  return wrap
+}
+
+function sash() {
+  const el = document.createElement('div')
+  el.className = 'sash'
+  el.setAttribute('role', 'separator')
+  el.setAttribute('aria-orientation', 'horizontal')
+  el.setAttribute('aria-label', t('Resize branches'))
+  el.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    const startY = event.clientY
+    const startH = state.ui.branchesH
+    el.classList.add('drag')
+    const move = (next) => {
+      const max = Math.max(120, app.clientHeight - 80)
+      state.ui.branchesH = Math.min(max, Math.max(120, startH - (next.clientY - startY)))
+      document.documentElement.style.setProperty('--branches-h', state.ui.branchesH + 'px')
+    }
+    const up = async () => {
+      window.removeEventListener('mousemove', move)
+      window.removeEventListener('mouseup', up)
+      el.classList.remove('drag')
+      await saveUi()
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  })
+  return el
+}
+
+function sectionCount(snapshot) {
+  return snapshot.repos.reduce((sum, repo) => sum + repo.dirty, 0)
+}
+
+function renderChanges(snapshot) {
+  const box = document.createElement('div')
+  box.className = 'pane-tree'
+  const single = snapshot.repos.length === 1
+  for (const repo of snapshot.repos) box.append(changeRepo(repo, single))
+  return box
+}
+
+function changeRepo(repo, single) {
+  const wrap = document.createElement('div')
+  wrap.className = 'repo'
+  const open = single || isOpen('c', repo.path)
+  if (!single) wrap.append(repoHead(repo, open, 'c'))
+  if (!open) return wrap
+  const body = document.createElement('div')
+  if (!single) body.className = 'repo-body'
+  enter(body, 'c:' + repo.path)
+  body.append(commitBox(repo))
+  const detail = state.details[repo.path]
+  if (!detail) body.append(empty(t('Loading files…')))
+  else if (detail.files.length === 0) {
+    if (repo.dirty) body.append(empty(t('No changes')))
+  } else {
+    for (const block of groupBlocks(detail.files)) {
+      const key = 'g:' + repo.path + '|' + block.title
+      const open = state.ui.open[key] !== false
+      const group = document.createElement('div')
+      group.className = 'group'
+      group.append(groupHead(repo, block, open))
+      if (open) group.append(enter(fileList(repo, block.files, 0, true), key))
+      body.append(group)
+    }
+  }
+  wrap.append(body)
+  return wrap
+}
+
+function groupBlocks(files) {
+  const merged = []
+  for (const [group, title] of GROUPS) {
+    const matched = files.filter((file) => file.group === group)
+    if (!matched.length) continue
+    const last = merged[merged.length - 1]
+    if (last && last.title === title) last.files.push(...matched)
+    else merged.push({ title, files: matched, group })
+  }
+  return merged
+}
+
+function changesExpanded(snapshot) {
+  return snapshot.repos.length === 1 || snapshot.repos.every((repo) => isOpen('c', repo.path))
+}
+
+async function setChangesExpanded(snapshot, open) {
+  for (const repo of snapshot.repos) state.ui.open['c:' + repo.path] = open
+  render(true)
+  saveUi()
+  const missing = open ? snapshot.repos.filter((repo) => !state.details[repo.path]) : []
+  if (!missing.length) return
+  try {
+    await Promise.all(missing.map((repo) => loadRepo(repo.path)))
+  } catch (error) {
+    state.error = error.message || String(error)
+  }
+  render(true)
+}
+
+function repoHead(repo, open, kind) {
+  const head = document.createElement('div')
+  head.className = 'repo-head' + (kind === 'b' ? ' branch-repo' : '')
+  head.addEventListener('contextmenu', (event) => openContextMenu(event, head, repoMenu(repo)))
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  const name = document.createElement('span')
+  name.className = 'repo-name'
+  name.textContent = repo.name
+  toggleBtn.append(twist(open, kind + ':' + repo.path), iconSpan('repo-icon', chrome('folder-git-2')), name)
+  if (kind === 'c') {
+    const kindLabel = document.createElement('span')
+    kindLabel.className = 'scm-kind'
+    kindLabel.textContent = 'Git'
+    toggleBtn.append(kindLabel)
+    const meta = document.createElement('span')
+    meta.className = 'repo-meta'
+    const branch = document.createElement('span')
+    branch.className = 'repo-branch'
+    branch.innerHTML = chrome('git-branch')
+    const branchName = document.createElement('span')
+    branchName.textContent = repo.branch + (repo.dirty ? '*' : '')
+    branch.append(branchName)
+    if (repo.ahead || repo.behind) branch.append(syncCounts(repo))
+    meta.append(branch)
+    toggleBtn.append(meta)
+  }
+  toggleBtn.addEventListener('click', () => toggle(kind, repo.path))
+  head.append(toggleBtn)
+  const actions = document.createElement('div')
+  actions.className = 'head-actions'
+  if (kind === 'c') {
+    actions.append(
+      iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000)),
+      iconBtn(chrome('download'), t('Pull {0}', repo.name), () => run(repo.path, 'scm.pull', { path: repo.path }, 120000)),
+      iconBtn(chrome('check'), t('Commit {0}', repo.name), () => commit(repo)),
+      spinBtn(t('Refresh {0}', repo.name), () => refresh(true)),
+      moreBtn(repo)
+    )
+  } else {
+    const behind = repo.behind > 0
+    if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
+      actions.append(
+        iconBtn(chrome('forward'), t('Checkout {0}', repo.branch), () =>
+          run(repo.path, 'scm.checkout', { path: repo.path, branch: repo.branch, kind: 'local' })
+        )
+      )
+    }
+    actions.append(
+      iconBtn(
+        chrome(behind ? 'arrow-down-to-line' : 'cloud-download'),
+        t(behind ? 'Pull {0}' : 'Fetch {0}', repo.name),
+        () => run(repo.path, behind ? 'scm.pull' : 'scm.fetch', { path: repo.path }, 120000)
+      ),
+      iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
+        run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+      )
+    )
+  }
+  head.append(actions)
+  return head
+}
+
+function commitBox(repo) {
+  const box = document.createElement('div')
+  box.className = 'commit-box'
+  const message = document.createElement('textarea')
+  message.value = state.messages[repo.path] || ''
+  message.placeholder = t('Message (⌘↵ to commit on "{0}")', repo.branch)
+  message.setAttribute('aria-label', t('Commit message for {0}', repo.name))
+  message.addEventListener('input', () => {
+    state.messages[repo.path] = message.value
+  })
+  message.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      void commit(repo)
+    }
+  })
+  box.append(message)
+  if (state.uiChrome?.ai) {
+    const ai = document.createElement('button')
+    ai.type = 'button'
+    const generating = state.generating[repo.path]
+    ai.className = 'msg-ai' + (generating ? ' stop' : '')
+    ai.innerHTML = chrome(generating ? 'square' : 'sparkles')
+    bindTip(ai, generating ? t('Stop generating') : t('Generate commit message for {0}', repo.name))
+    ai.addEventListener('click', () =>
+      generating ? orca.plugin.request('scm.generateStop', { path: repo.path }) : generate(repo)
+    )
+    box.append(ai)
+  }
+  const action = document.createElement('button')
+  action.type = 'button'
+  action.className = 'commit-btn'
+  if (!repo.dirty && (repo.behind || repo.ahead)) {
+    action.insertAdjacentHTML('beforeend', chrome('git-compare-arrows'))
+    action.append(t('Sync Changes') + (repo.behind ? ' ' + repo.behind + '↓' : '') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
+    action.addEventListener('click', () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
+  } else {
+    action.insertAdjacentHTML('beforeend', chrome('check'))
+    action.append(t('Commit'))
+    action.disabled = !repo.dirty
+    action.addEventListener('click', () => commit(repo))
+  }
+  box.append(action)
+  return box
+}
+
+function groupHead(repo, block, open) {
+  const head = document.createElement('div')
+  head.className = 'group-head'
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'grow'
+  button.setAttribute('aria-expanded', String(open))
+  const title = document.createElement('span')
+  title.textContent = t(block.title)
+  button.append(twist(open, 'g:' + repo.path + '|' + block.title), title, badge(block.files.length))
+  button.addEventListener('click', () => toggle('g', repo.path + '|' + block.title))
+  head.append(button)
+  if (block.title === 'Changes') {
+    const actions = document.createElement('div')
+    actions.className = 'head-actions'
+    actions.append(
+      iconBtn(chrome('undo-2'), t('Discard All Changes'), () => discardAll(repo, block.files)),
+      iconBtn(chrome('plus'), t('Stage All Changes'), () => stageAll(repo, block.files))
+    )
+    head.append(actions)
+  }
+  return head
+}
+
+function fileList(repo, files, depth, actions, uniform) {
+  const box = document.createElement('div')
+  box.className = 'file-list'
+  if (state.ui.viewMode === 'tree') renderTree(box, repo, buildTree(files), depth, actions, uniform)
+  else for (const file of files) box.append(fileRow(repo, file, depth, actions, false, uniform))
+  return box
+}
+
+function renderTree(box, repo, nodes, depth, actions, uniform) {
+  for (const node of nodes) {
+    if (node.kind === 'file') {
+      box.append(fileRow(repo, node.file, depth, actions, true, uniform))
+      continue
+    }
+    const key = 'f:' + repo.path + '|' + node.path
+    const open = state.ui.open[key] !== false
+    const row = document.createElement('div')
+    row.className = 'folder'
+    row.style.paddingLeft = uniform
+      ? 'calc(var(--indent) + var(--step) * ' + depth + ')'
+      : 'calc(var(--indent) + ' + (22 + depth * 12) + 'px)'
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'grow'
+    btn.setAttribute('aria-expanded', String(open))
+    const icon = iconSpan('folder-icon' + (state.uiChrome?.folder?.lucide ? ' lucide' : ''), (open ? state.uiChrome?.folderOpen : state.uiChrome?.folder)?.svg || chrome('folder'))
+    btn.append(twist(open, key), icon, text(node.name))
+    btn.addEventListener('click', async () => {
+      state.ui.open[key] = !open
+      state.toggled = key
+      await saveUi()
+      render(true)
+    })
+    row.append(btn)
+    box.append(row)
+    if (open) {
+      const kids = document.createElement('div')
+      kids.className = 'folder-body'
+      enter(kids, key)
+      kids.style.setProperty(
+        '--guide-x',
+        uniform ? 'calc(var(--indent) + var(--step) * ' + depth + ' + 8px)' : 'calc(var(--indent) + ' + (30 + depth * 12) + 'px)'
+      )
+      renderTree(kids, repo, node.children, depth + 1, actions, uniform)
+      box.append(kids)
+    }
+  }
+}
+
+function fileRow(repo, file, depth, actions, tree, uniform) {
+  const row = document.createElement('div')
+  row.className = 'file'
+  row.style.paddingLeft = uniform
+    ? 'calc(var(--indent) + var(--step) * ' + depth + ' + 8px)'
+    : 'calc(var(--indent) + ' + (22 + depth * 12 + (tree ? 16 : 0)) + 'px)'
+  const open = document.createElement('button')
+  open.type = 'button'
+  open.className = 'grow'
+  const parts = splitPath(file.path)
+  const icon = iconSpan('file-icon' + (file.icon?.lucide ? ' lucide' : ''), file.icon?.svg || state.uiChrome?.file?.svg || chrome('folder'))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = parts.name
+  open.append(icon, name)
+  if (!tree && parts.dir) {
+    const dir = document.createElement('span')
+    dir.className = 'dir'
+    dir.textContent = parts.dir
+    open.append(dir)
+  }
+  open.title = file.path
+  open.addEventListener('click', () => openFile(repo, file.path))
+  const status = document.createElement('span')
+  status.className = 'status ' + file.label
+  status.textContent = file.label
+  row.append(open, status)
+  if (actions) {
+    const rowActions = document.createElement('div')
+    rowActions.className = 'row-actions'
+    rowActions.append(iconBtn(chrome('undo-2'), t('Discard {0}', file.path), () => discardFile(repo, file)))
+    if (file.group === 'staged') {
+      rowActions.append(iconBtn(chrome('minus'), t('Unstage {0}', file.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: file.path })))
+    } else {
+      rowActions.append(iconBtn(chrome('plus'), t('Stage {0}', file.path), () => run(repo.path, 'scm.stage', { path: repo.path, file: file.path })))
+    }
+    row.append(rowActions)
+  }
+  return row
+}
+
+function renderBranches(snapshot) {
+  const box = document.createElement('div')
+  box.className = 'pane-tree'
+  for (const repo of snapshot.repos) box.append(branchRepo(repo, snapshot.repos.length === 1))
+  return box
+}
+
+function branchRepo(repo, single) {
+  const wrap = document.createElement('div')
+  wrap.className = 'repo'
+  const open = single || isOpen('b', repo.path)
+  wrap.append(repoHead(repo, open, 'b'))
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'repo-body'
+  enter(body, 'b:' + repo.path)
+  const detail = state.details[repo.path]
+  if (!detail) body.append(empty(t('Loading branches…')))
+  else {
+    const refs = refsFor(detail, state.ui.tab)
+    if (!refs.length) body.append(empty(emptyTab()))
+    for (const item of refs) body.append(refBlock(repo, detail, item))
+  }
+  wrap.append(body)
+  return wrap
+}
+
+function refsFor(detail, tab) {
+  if (tab === 'remote') return detail.remotes.map((item) => ({ ...item, kind: 'remote', current: false, ahead: 0, behind: 0, upstream: null }))
+  if (tab === 'tag') return detail.tags.map((item) => ({ ...item, kind: 'tag', current: false, ahead: 0, behind: 0, upstream: null }))
+  if (tab === 'stash') {
+    return detail.stashes.map((item) => ({
+      name: item.name,
+      subject: item.subject,
+      committedAt: item.committedAt,
+      kind: 'stash',
+      current: false,
+      ahead: 0,
+      behind: 0,
+      upstream: null
+    }))
+  }
+  return detail.branches.map((item) => ({ ...item, kind: 'local' }))
+}
+
+function emptyTab() {
+  if (state.ui.tab === 'remote') return t('No remote branches')
+  if (state.ui.tab === 'tag') return t('No tags')
+  if (state.ui.tab === 'stash') return t('No stashes')
+  return t('No branches yet')
+}
+
+function refBlock(repo, detail, item) {
+  const wrap = document.createElement('div')
+  wrap.className = 'ref-block'
+  wrap.append(refRow(repo, item))
+  const key = refKey(repo, item)
+  if (!isOpen('r', key)) return wrap
+  const body = document.createElement('div')
+  body.className = 'ref-body'
+  enter(body, 'r:' + key)
+  const page = state.commits[key]
+  if (!page) body.append(empty(t('Loading commits…')))
+  else if (!page.commits.length) body.append(empty(t('No commits')))
+  else for (const commit of page.commits) body.append(commitBlock(repo, item, commit))
+  if (page?.more) body.append(loadMoreBtn(key))
+  wrap.append(body)
+  return wrap
+}
+
+function loadMoreBtn(key) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'load-more'
+  button.textContent = t('Load more')
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    try {
+      await loadCommits(key, true)
+      state.error = ''
+    } catch (error) {
+      state.error = error.message || String(error)
+    }
+    render(true)
+  })
+  return button
+}
+
+function refRow(repo, item) {
+  const key = refKey(repo, item)
+  const open = isOpen('r', key)
+  const row = document.createElement('div')
+  row.className =
+    'ref' +
+    (item.current ? ' current' : '') +
+    (item.upstream ? ' tracked' : '') +
+    syncState(item)
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
+  selectable(row, 'r:' + key)
+  row.addEventListener('contextmenu', (event) => openContextMenu(event, row, refMenu(repo, item)))
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  const iconName = item.kind === 'tag' ? 'tag' : item.kind === 'stash' ? 'archive' : item.kind === 'remote' ? 'cloud' : 'git-branch'
+  toggleBtn.append(twist(open, 'r:' + key), iconSpan('branch-icon', chrome(iconName)))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = item.kind === 'stash' ? item.subject || item.name : item.name + (item.current && repo.dirty ? '*' : '')
+  toggleBtn.append(name)
+  if (item.ahead || item.behind) toggleBtn.append(syncCounts(item))
+  const meta = item.upstream ? '⇄ ' + item.upstream : item.kind === 'stash' ? item.name : ''
+  if (meta) {
+    const dir = document.createElement('span')
+    dir.className = 'dir'
+    dir.textContent = meta
+    toggleBtn.append(dir)
+  }
+  if (item.committedAt) {
+    const when = document.createElement('span')
+    when.className = 'when'
+    when.textContent = '• ' + ago(item.committedAt)
+    toggleBtn.append(when)
+  }
+  toggleBtn.addEventListener('click', () => toggle('r', key))
+  row.append(toggleBtn)
+  const actions = document.createElement('div')
+  actions.className = 'row-actions'
+  if (item.kind !== 'stash') {
+    const canCheckout = !(item.kind === 'local' && item.current)
+    if (canCheckout) {
+      actions.append(
+        iconBtn(chrome('forward'), t('Checkout {0}', item.name), () =>
+          run(repo.path, 'scm.checkout', { path: repo.path, branch: item.name, kind: item.kind })
+        )
+      )
+    }
+    const action = refSyncAction(item)
+    actions.append(
+      iconBtn(chrome(action.icon), t(action.label, item.name), () =>
+        run(repo.path, action.request, action.input(repo.path, item.name), 120000)
+      )
+    )
+  }
+  row.append(actions)
+  return row
+}
+
+function selectable(row, key) {
+  if (state.selected === key) row.classList.add('selected')
+  row.addEventListener('contextmenu', () => {
+    state.selected = key
+    for (const el of app.querySelectorAll('.selected')) el.classList.remove('selected')
+    row.classList.add('selected')
+  })
+}
+
+function refSyncAction(item) {
+  if (item.kind === 'local' && item.current && item.behind) {
+    return { icon: 'arrow-down-to-line', label: 'Pull {0}', request: 'scm.pull', input: (path) => ({ path }) }
+  }
+  if (item.kind === 'local' && item.current && item.ahead) {
+    return { icon: 'arrow-up', label: 'Push {0}', request: 'scm.push', input: (path, branch) => ({ path, branch }) }
+  }
+  return { icon: 'cloud-download', label: 'Fetch {0}', request: 'scm.fetch', input: (path) => ({ path }) }
+}
+
+function commitBlock(repo, item, commit) {
+  const wrap = document.createElement('div')
+  const key = refKey(repo, item) + '|' + commit.hash
+  const open = isOpen('k', key)
+  const row = document.createElement('div')
+  row.className = 'commit'
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2)'
+  selectable(row, 'k:' + key)
+  bindCard(row, repo, commit)
+  row.addEventListener('contextmenu', (event) => openContextMenu(event, row, commitMenu(repo, commit)))
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  toggleBtn.append(twist(open, 'k:' + key), iconSpan('commit-icon', chrome('git-commit-horizontal')))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = commit.subject || commit.hash.slice(0, 7)
+  toggleBtn.append(name)
+  const hash = document.createElement('span')
+  hash.className = 'dir'
+  hash.textContent = commit.hash.startsWith('stash@') ? commit.hash : commit.hash.slice(0, 7)
+  toggleBtn.append(hash)
+  if (commit.committedAt) {
+    const when = document.createElement('span')
+    when.className = 'when'
+    when.textContent = '· ' + ago(commit.committedAt)
+    toggleBtn.append(when)
+  }
+  toggleBtn.addEventListener('click', () => toggle('k', key))
+  row.append(toggleBtn)
+  wrap.className = 'commit-block'
+  wrap.append(row)
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'commit-body'
+  enter(body, 'k:' + key)
+  const files = state.files[key]
+  if (!files) body.append(empty(t('Loading files…')))
+  else if (!files.length) body.append(empty(t('No files')))
+  else body.append(fileList(repo, files, 3, false, true))
+  wrap.append(body)
+  return wrap
+}
+
+async function stageAll(repo, files) {
+  await run(repo.path, 'scm.stageAll', { path: repo.path, files: files.map((file) => file.path) })
+}
+
+async function discardFile(repo, file) {
+  if (!confirm(t('Discard changes in {0}? This cannot be undone.', file.path))) return
+  await run(repo.path, 'scm.discard', { path: repo.path, file: file.path, group: file.group })
+}
+
+async function discardAll(repo, files) {
+  if (!confirm(t('Discard all changes? This cannot be undone.'))) return
+  await run(repo.path, 'scm.discardAll', {
+    path: repo.path,
+    files: files.map((file) => ({ path: file.path, group: file.group }))
+  })
+}
+
+async function commit(repo) {
+  await run(repo.path, 'scm.commit', { path: repo.path, message: state.messages[repo.path] || '' })
+  if (!state.error) state.messages[repo.path] = ''
+}
+
+async function generate(repo) {
+  state.generating[repo.path] = true
+  render(true)
+  try {
+    const result = await orca.plugin.request('scm.generate', { path: repo.path }, { timeoutMs: 120000 })
+    state.messages[repo.path] = result.message
+    state.error = ''
+  } catch (error) {
+    const message = error.message || String(error)
+    state.error = message.includes('Commit message generation stopped.') ? '' : message
+  } finally {
+    delete state.generating[repo.path]
+    render(true)
+  }
+}
+
+async function openFile(repo, file) {
+  try {
+    await orca.plugin.request('scm.open', { path: repo.path, file })
+  } catch (error) {
+    state.error = error.message || String(error)
+    render(true)
+  }
+}
+
+const tip = document.getElementById('tip')
+
+function bindTip(button, label) {
+  button.setAttribute('aria-label', label)
+  const show = () => showTip(button, label)
+  button.addEventListener('mouseenter', show)
+  button.addEventListener('focus', show)
+  button.addEventListener('mouseleave', hideTip)
+  button.addEventListener('blur', hideTip)
+}
+
+function showTip(anchor, label) {
+  if (!menu.hidden) return
+  tip.hidden = false
+  tip.textContent = label
+  place(tip, anchor.getBoundingClientRect())
+}
+
+function place(el, box) {
+  const width = el.offsetWidth
+  const height = el.offsetHeight
+  const left = Math.max(4, Math.min(box.right - width, window.innerWidth - width - 4))
+  let top = box.bottom + 4
+  if (top + height > window.innerHeight - 4) top = Math.max(4, box.top - height - 4)
+  el.style.left = left + 'px'
+  el.style.top = top + 'px'
+}
+
+function hideTip() {
+  tip.hidden = true
+}
+
+const CARD_DELAY_MS = 600
+const card = document.getElementById('card')
+let cardCache = {}
+let cardTimer = 0
+let cardFor = ''
+
+function bindCard(row, repo, commit) {
+  row.addEventListener('mouseenter', () => {
+    clearTimeout(cardTimer)
+    cardTimer = setTimeout(() => showCard(row, repo, commit), card.hidden ? CARD_DELAY_MS : 0)
+  })
+  row.addEventListener('mouseleave', leaveCard)
+}
+
+function leaveCard() {
+  clearTimeout(cardTimer)
+  cardTimer = setTimeout(hideCard, 200)
+}
+
+function hideCard() {
+  clearTimeout(cardTimer)
+  cardFor = ''
+  card.hidden = true
+}
+
+document.addEventListener('contextmenu', hideCard, true)
+card.addEventListener('mouseenter', () => clearTimeout(cardTimer))
+card.addEventListener('mouseleave', leaveCard)
+
+async function showCard(row, repo, commit) {
+  if (!menu.hidden || !row.isConnected) return
+  const key = repo.path + '|' + commit.hash
+  cardFor = key
+  try {
+    if (!cardCache[key]) cardCache[key] = await orca.plugin.request('scm.commitInfo', { path: repo.path, hash: commit.hash })
+  } catch {
+    return
+  }
+  if (cardFor !== key || !row.matches(':hover')) return
+  hideTip()
+  fillCard(cardCache[key], commit.hash.startsWith('stash@') ? commit.hash : '')
+  card.hidden = false
+  const box = row.getBoundingClientRect()
+  const left = Math.max(4, Math.min(pointerX - 16, window.innerWidth - card.offsetWidth - 4))
+  let top = box.bottom + 2
+  if (top + card.offsetHeight > window.innerHeight - 4) top = Math.max(4, box.top - card.offsetHeight - 2)
+  card.style.left = left + 'px'
+  card.style.top = top + 'px'
+}
+
+let pointerX = 0
+document.addEventListener('mousemove', (event) => (pointerX = event.clientX), { passive: true })
+
+function fillCard(info, stash) {
+  const line = (className, ...parts) => {
+    const el = document.createElement('div')
+    el.className = className
+    el.append(...parts)
+    return el
+  }
+  const span = (className, text) => {
+    const el = document.createElement('span')
+    el.className = className
+    el.textContent = text
+    return el
+  }
+  const date = info.committedAt ? new Date(info.committedAt) : null
+  const when = date ? ago(info.committedAt) + ' (' + date.toLocaleString(LOCALE, { dateStyle: 'long', timeStyle: 'short' }) + ')' : ''
+  const author = span('card-author', info.author)
+  author.title = info.email
+  const files = info.added + info.modified + info.deleted
+  card.replaceChildren(
+    line('card-head', author, span('muted', when)),
+    line(
+      'card-stats',
+      span('card-hash', stash || info.hash.slice(0, 7)),
+      span('ahead', '+' + info.added),
+      span('muted', '~' + info.modified),
+      span('behind', '-' + info.deleted),
+      span('muted', t('{0} files', files)),
+      span('ahead', t('{0} additions', info.insertions)),
+      span('behind', t('{0} deletions', info.deletions))
+    ),
+    line('card-message', info.message)
+  )
+  if (info.refs.length) card.append(line('card-refs', ...info.refs.map((ref) => span('card-ref', ref))))
+}
+
+document.addEventListener('scroll', (event) => {
+  hideTip()
+  hideCard()
+  if (!menu.contains(event.target)) closeMenu(false)
+}, true)
+
+const menu = document.getElementById('menu')
+let menuAnchor = null
+let menuBox = null
+let menuAnswer = null
+
+function moreBtn(repo) {
+  const button = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(button, repoMenu(repo)))
+  button.setAttribute('aria-haspopup', 'menu')
+  return button
+}
+
+function openContextMenu(event, anchor, items) {
+  event.preventDefault()
+  event.stopPropagation()
+  const atPointer = event.clientX || event.clientY
+  openMenu(anchor, items, atPointer ? new DOMRect(event.clientX, event.clientY, 0, 0) : anchor.getBoundingClientRect())
+}
+
+function gitOp(repo, op, extra, warning) {
+  return async () => {
+    if (warning && !confirm(warning)) return
+    await run(repo.path, 'scm.op', { path: repo.path, op, ...extra }, 120000)
+  }
+}
+
+function askOp(repo, op, label, value, extra, optional) {
+  return async () => {
+    const name = await askText(label, value, optional)
+    if (name !== null) await gitOp(repo, op, { ...extra, name })()
+  }
+}
+
+function repoMenu(repo) {
+  const detail = state.details[repo.path]
+  const unstaged = (detail?.files || []).filter((file) => file.group === 'changes' || file.group === 'untracked')
+  const remote = (request, extra) => () => run(repo.path, request, { path: repo.path, ...extra }, 120000)
+  return [
+    { label: t('Fetch'), action: remote('scm.fetch') },
+    { label: t('Pull'), action: remote('scm.pull') },
+    { label: t('Push'), action: remote('scm.push', { branch: repo.branch }) },
+    { label: t('Push (force)'), action: gitOp(repo, 'forcePush', {}, t('Force push {0}? Remote commits missing locally will be lost.', repo.branch)) },
+    { label: t('Sync'), action: remote('scm.sync') },
+    { label: t('Checkout to…'), submenu: () => checkoutMenu(repo) },
+    '-',
+    { label: t('Commit'), disabled: !repo.dirty, action: () => commit(repo) },
+    { label: t('Stage All Changes'), disabled: !unstaged.length, action: () => stageAll(repo, unstaged) },
+    { label: t('Discard All Changes'), disabled: !unstaged.length, action: () => discardAll(repo, unstaged) },
+    '-',
+    { label: t('Stash All Changes…'), disabled: !repo.dirty, action: askOp(repo, 'stash', t('Stash message (optional)'), '', {}, true) },
+    { label: t('Apply / Pop a Stash…'), submenu: () => stashMenu(repo) },
+    '-',
+    { label: t('Refresh'), action: () => refresh(true) }
+  ]
+}
+
+async function stashMenu(repo) {
+  if (!state.details[repo.path]) await loadRepo(repo.path)
+  const stashes = state.details[repo.path].stashes
+  if (!stashes.length) return [{ label: t('No stashes'), disabled: true }]
+  return stashes.map((stash) => ({
+    label: stash.subject || stash.name,
+    icon: 'archive',
+    submenu: async () => stashActions(repo, stash.name)
+  }))
+}
+
+function stashActions(repo, ref) {
+  return [
+    { label: t('Apply Stash'), action: gitOp(repo, 'stashApply', { ref }) },
+    { label: t('Pop Stash'), action: gitOp(repo, 'stashPop', { ref }) },
+    { label: t('Drop Stash'), action: gitOp(repo, 'stashDrop', { ref }, t('Drop {0}? This cannot be undone.', ref)) }
+  ]
+}
+
+function refMenu(repo, item) {
+  if (item.kind === 'stash') return stashActions(repo, item.name)
+  const ref = item.name
+  const local = item.kind === 'local'
+  const other = !(local && item.current)
+  const checkout = () => run(repo.path, 'scm.checkout', { path: repo.path, branch: ref, kind: item.kind })
+  const items = [
+    other && { label: t('Switch to Branch'), action: checkout },
+    local && { label: t('Pull'), disabled: !item.current && !item.upstream, action: gitOp(repo, 'pullBranch', { ref }) },
+    { label: t('Fetch'), action: () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000) },
+    local && { label: t('Change Upstream…'), action: askOp(repo, 'setUpstream', t('Upstream branch'), item.upstream || 'origin/' + ref, { ref }) },
+    '-',
+    other && { label: t('Merge Branch into Current Branch'), action: gitOp(repo, 'merge', { ref }) },
+    other && { label: t('Rebase Current Branch onto Branch'), action: gitOp(repo, 'rebase', { ref }) },
+    other && { label: t('Reset Current Branch to Tip'), action: gitOp(repo, 'reset', { ref }, t('Reset the current branch to {0}? Working tree changes are kept.', ref)) },
+    '-',
+    local && { label: t('Rename Branch…'), action: askOp(repo, 'renameBranch', t('Branch name'), ref, { ref }) },
+    local && other && { label: t('Delete Branch'), action: gitOp(repo, 'deleteBranch', { ref }, t('Delete branch {0}?', ref)) },
+    item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}?', ref)) },
+    '-',
+    { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
+    item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) }
+  ].filter(Boolean)
+  return items.filter((entry, index) => entry !== '-' || (index > 0 && index < items.length - 1 && items[index + 1] !== '-'))
+}
+
+function commitMenu(repo, commit) {
+  if (commit.hash.startsWith('stash@')) return stashActions(repo, commit.hash)
+  const ref = commit.hash
+  const short = ref.slice(0, 7)
+  return [
+    { label: t('Revert Commit…'), action: gitOp(repo, 'revert', { ref }, t('Revert commit {0}?', short)) },
+    { label: t('Reset Current Branch to Here…'), action: gitOp(repo, 'reset', { ref }, t('Reset the current branch to {0}? Working tree changes are kept.', short)) },
+    { label: t('Rebase Current Branch onto Here…'), action: gitOp(repo, 'rebase', { ref }, t('Rebase the current branch onto {0}?', short)) },
+    {
+      label: t('Checkout Commit…'),
+      action: async () => {
+        if (!confirm(t('Check out {0}? HEAD will be detached.', short))) return
+        await run(repo.path, 'scm.checkout', { path: repo.path, branch: ref, kind: 'tag' })
+      }
+    },
+    '-',
+    { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
+    orca.files && { label: t('Create Patch…'), action: () => savePatch(repo, ref) },
+    { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
+    '-',
+    { label: t('Refresh'), action: () => refresh(true) }
+  ].filter(Boolean)
+}
+
+async function savePatch(repo, hash) {
+  try {
+    const { patch } = await orca.plugin.request('scm.patch', { path: repo.path, hash })
+    await orca.files.saveAs({ suggestedName: hash.slice(0, 7) + '.patch', mimeType: 'text/x-diff', data: patch })
+  } catch (error) {
+    state.error = error.message || String(error)
+    render(true)
+  }
+}
+
+function askText(label, value, optional) {
+  return new Promise((resolve) => {
+    const caption = document.createElement('div')
+    caption.className = 'menu-caption'
+    caption.textContent = label
+    const input = document.createElement('input')
+    input.className = 'menu-input'
+    input.value = value
+    input.setAttribute('aria-label', label)
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || (!optional && !input.value.trim())) return
+      event.preventDefault()
+      menuAnswer = null
+      closeMenu(true)
+      resolve(input.value.trim())
+    })
+    showMenu([caption, input])
+    menuAnswer = resolve
+    input.focus()
+    input.select()
+  })
+}
+
+async function checkoutMenu(repo) {
+  if (!state.details[repo.path]) await loadRepo(repo.path)
+  const detail = state.details[repo.path]
+  const item = (name, kind) => ({
+    label: name,
+    icon: kind === 'remote' ? 'cloud' : 'git-branch',
+    action: () => run(repo.path, 'scm.checkout', { path: repo.path, branch: name, kind })
+  })
+  const locals = detail.branches.filter((branch) => !branch.current).map((branch) => item(branch.name, 'local'))
+  const remotes = detail.remotes.map((ref) => item(ref.name, 'remote'))
+  const items = [...locals, ...(locals.length && remotes.length ? ['-'] : []), ...remotes]
+  return items.length ? items : [{ label: t('No branches yet'), disabled: true }]
+}
+
+function openMenu(anchor, items, box = anchor.getBoundingClientRect()) {
+  menuAnchor = anchor
+  menuBox = box
+  showItems(items)
+}
+
+function showItems(items) {
+  showMenu(items.map((item) => menuEntry(items, item)))
+  menu.querySelector('button:not([disabled])')?.focus()
+}
+
+function showMenu(nodes) {
+  hideTip()
+  menuAnswer?.(null)
+  menuAnswer = null
+  menu.replaceChildren(...nodes)
+  menu.hidden = false
+  place(menu, menuBox)
+}
+
+function menuEntry(items, item) {
+  if (item === '-') {
+    const sep = document.createElement('div')
+    sep.className = 'menu-sep'
+    sep.setAttribute('role', 'separator')
+    return sep
+  }
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'menu-item'
+  button.setAttribute('role', 'menuitem')
+  button.disabled = !!item.disabled
+  if (item.icon) button.insertAdjacentHTML('beforeend', chrome(item.icon))
+  button.append(text(item.label))
+  if (item.submenu) {
+    button.setAttribute('aria-haspopup', 'menu')
+    button.insertAdjacentHTML('beforeend', chrome('chevron-right'))
+  }
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation()
+    if (item.back) return showItems(item.back)
+    if (item.submenu) {
+      try {
+        const children = await item.submenu()
+        return showItems([{ label: item.label, icon: 'chevron-left', back: items }, '-', ...children])
+      } catch (error) {
+        state.error = error.message || String(error)
+        closeMenu(false)
+        return render(true)
+      }
+    }
+    closeMenu(false)
+    await item.action()
+  })
+  return button
+}
+
+function closeMenu(restoreFocus) {
+  if (menu.hidden) return
+  menu.hidden = true
+  menu.replaceChildren()
+  menuAnswer?.(null)
+  menuAnswer = null
+  if (restoreFocus && menuAnchor?.isConnected) menuAnchor.focus()
+}
+
+document.addEventListener('mousedown', (event) => {
+  if (!menu.contains(event.target)) closeMenu(false)
+})
+window.addEventListener('blur', () => closeMenu(false))
+menu.addEventListener('keydown', (event) => {
+  const buttons = [...menu.querySelectorAll('button:not([disabled])')]
+  const index = buttons.indexOf(document.activeElement)
+  if (event.key === 'ArrowDown') buttons[(index + 1) % buttons.length]?.focus()
+  else if (event.key === 'ArrowUp') buttons[(index - 1 + buttons.length) % buttons.length]?.focus()
+  else if (event.key === 'Escape') closeMenu(true)
+  else return
+  event.preventDefault()
+})
+
+function spinBtn(aria, handler) {
+  const button = iconBtn(chrome('rotate-cw'), aria, handler)
+  button.classList.add('spin')
+  return button
+}
+
+function setBusy(busy, spin) {
+  state.busy = busy
+  if (spin || !busy) document.body.classList.toggle('busy', busy)
+}
+
+function iconBtn(svg, aria, handler) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'icon'
+  button.innerHTML = svg
+  bindTip(button, aria)
+  button.addEventListener('click', (event) => {
+    event.stopPropagation()
+    void handler()
+  })
+  return button
+}
+
+function twist(open, key) {
+  const span = iconSpan('twist', chrome(open ? 'chevron-down' : 'chevron-right'))
+  if (key && state.toggled === key) span.classList.add(open ? 'turn-open' : 'turn-close')
+  return span
+}
+
+function enter(el, key) {
+  if (state.toggled === key) el.classList.add('enter')
+  return el
+}
+
+function iconSpan(className, svg) {
+  const span = document.createElement('span')
+  span.className = className
+  span.innerHTML = svg
+  span.setAttribute('aria-hidden', 'true')
+  return span
+}
+
+function chrome(name) {
+  return state.uiChrome?.chrome?.[name] || ''
+}
+
+function text(value) {
+  const span = document.createElement('span')
+  span.className = 'grow'
+  span.textContent = value
+  return span
+}
+
+function badge(value) {
+  const span = document.createElement('span')
+  span.className = 'badge'
+  span.textContent = String(value)
+  return span
+}
+
+function empty(value) {
+  const p = document.createElement('p')
+  p.className = 'empty'
+  p.textContent = value
+  return p
+}
+
+function splitPath(path) {
+  const trimmed = path.replace(/\/$/, '')
+  const slash = trimmed.lastIndexOf('/')
+  if (slash < 0) return { name: path, dir: '' }
+  return { name: trimmed.slice(slash + 1) + (path.endsWith('/') ? '/' : ''), dir: trimmed.slice(0, slash) }
+}
+
+function syncCounts(item) {
+  const box = document.createElement('span')
+  box.className = 'sync-count'
+  box.textContent = item.behind + '↓ ' + item.ahead + '↑'
+  return box
+}
+
+function syncState(item) {
+  return item.behind ? ' behind' : item.ahead ? ' ahead' : ''
+}
+
+function buildTree(files) {
+  const root = { kind: 'folder', name: '', path: '', children: [] }
+  for (const file of files) {
+    const parts = file.path.replace(/\/$/, '').split('/').filter(Boolean)
+    let folder = root
+    for (let i = 0; i < parts.length - 1; i++) {
+      const name = parts[i]
+      const path = parts.slice(0, i + 1).join('/')
+      let next = folder.children.find((child) => child.kind === 'folder' && child.name === name)
+      if (!next) {
+        next = { kind: 'folder', name, path, children: [] }
+        folder.children.push(next)
+      }
+      folder = next
+    }
+    folder.children.push({ kind: 'file', file })
+  }
+  sortTree(root.children)
+  return root.children
+}
+
+function sortTree(nodes) {
+  nodes.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
+    const left = a.kind === 'folder' ? a.name : a.file.path
+    const right = b.kind === 'folder' ? b.name : b.file.path
+    return left.localeCompare(right)
+  })
+  for (const node of nodes) if (node.kind === 'folder') sortTree(node.children)
+}
+
+function ago(ms) {
+  const sec = Math.min(0, Math.round((ms - Date.now()) / 1000))
+  const units = [['year', 31536000], ['month', 2592000], ['week', 604800], ['day', 86400], ['hour', 3600], ['minute', 60]]
+  for (const [unit, size] of units) if (-sec >= size) return relativeTime.format(Math.trunc(sec / size), unit)
+  return relativeTime.format(0, 'second')
+}
