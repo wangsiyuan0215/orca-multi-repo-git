@@ -3,7 +3,7 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
-import { basename, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
 const GIT_TIMEOUT_MS = 30_000
@@ -613,23 +613,26 @@ function gitBin(): string {
   return gitBinary
 }
 
-function spawnOptions(timeout: number) {
+function spawnOptions(timeout: number, repo: string) {
+  const ceiling = dirname(resolve(repo))
+  const existing = process.env.GIT_CEILING_DIRECTORIES
+  const GIT_CEILING_DIRECTORIES = existing ? ceiling + (process.platform === 'win32' ? ';' : ':') + existing : ceiling
   return {
     encoding: 'utf8' as const,
     timeout,
     maxBuffer: GIT_MAX_BUFFER,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_CEILING_DIRECTORIES }
   }
 }
 
 function gitOk(repo: string, args: string[]): boolean {
-  return spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(GIT_TIMEOUT_MS)).status === 0
+  return spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(GIT_TIMEOUT_MS, repo)).status === 0
 }
 
 function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
   if (!existsSync(join(repo, '.git'))) return Promise.reject(new GitError(`Not a git repository: ${repo}`))
   return new Promise((resolveGit, reject) => {
-    execFile(gitBin(), ['-C', repo, ...args], spawnOptions(timeout), (error, stdout, stderr) => {
+    execFile(gitBin(), ['-C', repo, ...args], spawnOptions(timeout, repo), (error, stdout, stderr) => {
       if (error) reject(new GitError((stderr || stdout || error.message).trim()))
       else resolveGit(stdout)
     })
@@ -639,7 +642,7 @@ function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promi
 function git(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
   if (!existsSync(join(repo, '.git'))) throw new GitError(`Not a git repository: ${repo}`)
   // shortcut: mutations and repo detail still use spawnSync and block the worker per call; move them to gitAsync if a slow repo stalls other requests
-  const result = spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(timeout))
+  const result = spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(timeout, repo))
   if (result.error) throw new GitError(result.error.message)
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout || `git ${args[0]} failed`).trim()
