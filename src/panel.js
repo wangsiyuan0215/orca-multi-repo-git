@@ -108,6 +108,9 @@ const ZH = {
   Confirm: '确认',
   OK: '确定',
   Unavailable: '不可用',
+  'Pull Changes': '拉取更改',
+  'Push Changes': '推送更改',
+  'Publish Branch': '发布分支',
   'Message (⌘↵ to commit on "{0}")': '消息（⌘↵ 在“{0}”上提交）',
   'Commit message for {0}': '{0} 的提交消息',
   'Generate commit message for {0}': '为 {0} 生成提交消息',
@@ -801,14 +804,15 @@ function repoHead(repo, open, kind) {
   }
   const actions = document.createElement('div')
   actions.className = 'head-actions'
+  const primary = primaryKey(repo)
   if (kind === 'c') {
-    actions.append(
-      iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000)),
-      iconBtn(chrome('download'), t('Pull {0}', repo.name), () => run(repo.path, 'scm.pull', { path: repo.path }, 120000)),
-      iconBtn(chrome('check'), t('Commit {0}', repo.name), () => commit(repo)),
-      spinBtn(t('Refresh {0}', repo.name), () => refresh(true)),
-      moreBtn(repo)
-    )
+    const syncBtn = iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
+    const pullBtn = iconBtn(chrome('download'), t('Pull {0}', repo.name), () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
+    const commitBtn = iconBtn(chrome('check'), t('Commit {0}', repo.name), () => commit(repo))
+    if (primary === 'sync') syncBtn.classList.add('primary')
+    else if (primary === 'pull') pullBtn.classList.add('primary')
+    else if (primary === 'commit') commitBtn.classList.add('primary')
+    actions.append(syncBtn, pullBtn, commitBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
   } else {
     const behind = repo.behind > 0
     if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
@@ -818,19 +822,33 @@ function repoHead(repo, open, kind) {
         )
       )
     }
-    actions.append(
-      iconBtn(
-        chrome(behind ? 'arrow-down-to-line' : 'cloud-download'),
-        t(behind ? 'Pull {0}' : 'Fetch {0}', repo.name),
-        () => run(repo.path, behind ? 'scm.pull' : 'scm.fetch', { path: repo.path }, 120000)
-      ),
-      iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
-        run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
-      )
+    const pullBtn = iconBtn(
+      chrome(behind ? 'arrow-down-to-line' : 'cloud-download'),
+      t(behind ? 'Pull {0}' : 'Fetch {0}', repo.name),
+      () => run(repo.path, behind ? 'scm.pull' : 'scm.fetch', { path: repo.path }, 120000)
     )
+    const pushBtn = iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
+      run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+    )
+    if (primary === 'pull') pullBtn.classList.add('primary')
+    else if (primary === 'push' || primary === 'publish') pushBtn.classList.add('primary')
+    actions.append(pullBtn, pushBtn)
   }
   head.append(actions)
   return head
+}
+
+function primaryKey(repo) {
+  if (repo.error || state.repoErrors[repo.path]) return ''
+  const detail = state.details[repo.path]
+  if (repo.dirty) return 'commit'
+  if (repo.behind && repo.ahead) return 'sync'
+  if (repo.behind) return 'pull'
+  if (repo.ahead) return 'push'
+  if (!repo.upstream && repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
+    if ((detail?.remotes?.length ?? 0) > 0) return 'publish'
+  }
+  return ''
 }
 
 function commitBox(repo) {
@@ -865,10 +883,19 @@ function commitBox(repo) {
   const action = document.createElement('button')
   action.type = 'button'
   action.className = 'commit-btn'
-  if (!repo.dirty && (repo.behind || repo.ahead)) {
+  const primary = primaryKey(repo)
+  if (primary === 'sync') {
     action.insertAdjacentHTML('beforeend', chrome('git-compare-arrows'))
     action.append(t('Sync Changes') + (repo.behind ? ' ' + repo.behind + '↓' : '') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
     action.addEventListener('click', () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
+  } else if (primary === 'pull') {
+    action.insertAdjacentHTML('beforeend', chrome('download'))
+    action.append(t('Pull Changes') + (repo.behind ? ' ' + repo.behind + '↓' : ''))
+    action.addEventListener('click', () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
+  } else if (primary === 'push' || primary === 'publish') {
+    action.insertAdjacentHTML('beforeend', chrome('arrow-up'))
+    action.append(t(primary === 'publish' ? 'Publish Branch' : 'Push Changes') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
+    action.addEventListener('click', () => run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000))
   } else {
     action.insertAdjacentHTML('beforeend', chrome('check'))
     action.append(t('Commit'))

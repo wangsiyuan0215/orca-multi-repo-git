@@ -306,6 +306,10 @@ textarea:focus-visible {
   background: var(--orca-muted);
   color: var(--orca-foreground);
 }
+.icon.primary {
+  color: var(--orca-accent);
+  background: color-mix(in srgb, var(--orca-accent) 12%, transparent);
+}
 .repo-error-tag {
   margin-left: 6px;
   color: var(--orca-destructive);
