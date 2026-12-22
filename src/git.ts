@@ -386,16 +386,14 @@ export function readCommitFiles(repo: string, hash: string): ScmFile[] {
 
 type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[]; token: string }
 
-const STATUS_ARGS = ['status', '--porcelain=v1', '-z', '-b', '--untracked-files=all']
+const STATUS_ARGS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']
 
 function readStatus(repo: string): Status {
   return parseStatus(git(repo, STATUS_ARGS), repo)
 }
 
 function parseStatus(raw: string, repo = ''): Status {
-  const records = splitZ(raw)
-  const header = records.shift() ?? '## HEAD'
-  const parsed = { ...parseBranchHeader(header), files: parsePorcelain(records) }
+  const parsed = parsePorcelainV2(raw)
   return { ...parsed, token: repo ? readStatusToken(repo, raw, parsed.files) : '' }
 }
 
@@ -531,44 +529,66 @@ function safeHashOrStash(value: string): void {
   throw new GitError('Invalid commit.')
 }
 
-function parseBranchHeader(header: string): Omit<Status, 'files'> {
-  const body = header.replace(/^## /, '')
-  if (body.startsWith('HEAD')) return { branch: 'HEAD', upstream: null, ahead: 0, behind: 0 }
-  const unborn = body.match(/^(?:No commits yet on|Initial commit on) (.+)$/)
-  if (unborn) return { branch: unborn[1] ?? 'HEAD', upstream: null, ahead: 0, behind: 0 }
-  const [name = 'HEAD', rest] = body.split(' ')[0]?.split('...') ?? []
-  const track = body.match(/\[(.*)\]$/)?.[1] ?? ''
-  return { branch: name, upstream: rest || null, ...parseTrack(track) }
-}
-
 function parseTrack(track: string): { ahead: number; behind: number } {
   const ahead = Number(track.match(/ahead (\d+)/)?.[1] ?? 0)
   const behind = Number(track.match(/behind (\d+)/)?.[1] ?? 0)
   return { ahead, behind }
 }
 
-function parsePorcelain(records: string[]): ScmFile[] {
-  const files: ScmFile[] = []
+function parsePorcelainV2(raw: string): Omit<Status, 'token'> {
+  const records = splitZ(raw)
+  const status: Omit<Status, 'token'> = { branch: 'HEAD', upstream: null, ahead: 0, behind: 0, files: [] }
   for (let i = 0; i < records.length; i++) {
     const record = records[i] ?? ''
-    if (record.length < 4) continue
-    const x = record[0] ?? ' '
-    const y = record[1] ?? ' '
-    const path = record.slice(3)
-    if (x === 'R' || x === 'C') i += 1 // -z rename/copy: new path, then old path
-    const conflict = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')
-    if (conflict) {
-      files.push({ path, group: 'conflict', label: 'C' })
+    if (!record) continue
+    if (record.startsWith('# ')) {
+      const line = record.slice(2)
+      if (line.startsWith('branch.head ')) {
+        const name = line.slice('branch.head '.length)
+        status.branch = name === '(detached)' ? 'HEAD' : name || 'HEAD'
+      } else if (line.startsWith('branch.upstream ')) {
+        status.upstream = line.slice('branch.upstream '.length) || null
+      } else if (line.startsWith('branch.ab ')) {
+        const match = line.match(/^branch\.ab \+(\d+) -(\d+)$/)
+        if (match) {
+          status.ahead = Number(match[1])
+          status.behind = Number(match[2])
+        }
+      }
       continue
     }
-    if (x === '?' && y === '?') {
-      files.push({ path, group: 'untracked', label: 'U' })
+    const kind = record[0]
+    if (kind === '?') {
+      const path = record.slice(2)
+      if (path) status.files.push({ path, group: 'untracked', label: 'U' })
       continue
     }
-    if (x !== ' ' && x !== '?') files.push({ path, group: 'staged', label: x })
-    if (y !== ' ' && y !== '?') files.push({ path, group: 'changes', label: y === '?' ? 'U' : y })
+    if (kind === 'u') {
+      const path = record.split(' ').slice(10).join(' ')
+      if (path) status.files.push({ path, group: 'conflict', label: 'C' })
+      continue
+    }
+    if (kind === '1') {
+      const parts = record.split(' ')
+      pushXY(status.files, parts[1] ?? '..', parts.slice(8).join(' '))
+      continue
+    }
+    if (kind === '2') {
+      const parts = record.split(' ')
+      const path = parts.slice(9).join(' ')
+      i += 1 // -z type 2: new path in this record, original path in the next
+      pushXY(status.files, parts[1] ?? '..', path)
+    }
   }
-  return files
+  return status
+}
+
+function pushXY(files: ScmFile[], xy: string, path: string): void {
+  if (!path) return
+  const x = xy[0] ?? '.'
+  const y = xy[1] ?? '.'
+  if (x !== '.' && x !== ' ') files.push({ path, group: 'staged', label: x })
+  if (y !== '.' && y !== ' ') files.push({ path, group: 'changes', label: y })
 }
 
 function errorMessage(error: unknown): string {

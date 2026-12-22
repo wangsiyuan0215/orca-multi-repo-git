@@ -177,6 +177,28 @@ test('stages and discards working tree files', () => {
   }
 })
 
+test('parses porcelain v2 staged and unstaged states', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-v2-'))
+  try {
+    initRepo(root)
+    git(root, ['mv', 'README.md', 'NOTES.md'])
+    const renamed = readRepo(root)
+    assert.equal(renamed.files.some((file) => file.path === 'NOTES.md' && file.group === 'staged' && file.label === 'R'), true)
+    git(root, ['commit', '-m', 'rename'])
+    writeFileSync(join(root, 'NOTES.md'), 'changed\n')
+    stageFile(root, 'NOTES.md')
+    writeFileSync(join(root, 'NOTES.md'), 'changed again\n')
+    const both = readRepo(root)
+    assert.deepEqual(
+      both.files.filter((file) => file.path === 'NOTES.md').map((file) => file.group).sort(),
+      ['changes', 'staged']
+    )
+    assert.equal(both.files.find((file) => file.group === 'changes')?.label, 'M')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('tracks change and ref tokens', () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-token-'))
   try {
