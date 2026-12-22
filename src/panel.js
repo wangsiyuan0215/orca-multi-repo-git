@@ -161,6 +161,9 @@ const app = document.getElementById('app')
 const errorEl = document.getElementById('error')
 const confirmEl = document.getElementById('confirm')
 let confirmAnswer = null
+let refreshSeq = 0
+let refreshPromise = null
+let refreshQueued = false
 
 orca.plugin.on('scm.changed', () => refresh(true))
 orca.on('workspace.changed', () => refresh(true))
@@ -172,15 +175,39 @@ document.addEventListener('visibilitychange', () => {
 })
 void refresh(true)
 
-async function refresh(force) {
-  if (state.busy && !force) return
+function refresh(force) {
+  if (state.busy) {
+    if (force) refreshQueued = true
+    return refreshPromise || Promise.resolve()
+  }
+  if (refreshPromise) {
+    if (force) refreshQueued = true
+    return refreshPromise
+  }
+  const token = ++refreshSeq
+  refreshPromise = doRefresh(force, token).finally(() => {
+    refreshPromise = null
+    if (refreshQueued && !state.busy) {
+      refreshQueued = false
+      void refresh(true)
+    }
+  })
+  return refreshPromise
+}
+
+async function doRefresh(force, token) {
   setBusy(true, force)
   try {
     if (!state.uiChrome) state.uiChrome = await orca.plugin.request('scm.ui')
+    if (token !== refreshSeq) return
     const snapshot = await orca.plugin.request('scm.snapshot')
+    if (token !== refreshSeq) return
     const workspaceChanged = state.snapshot?.workspaceId !== snapshot.workspaceId
     state.snapshot = snapshot
-    if (workspaceChanged) await loadUi(snapshot.workspaceId)
+    if (workspaceChanged) {
+      await loadUi(snapshot.workspaceId)
+      if (token !== refreshSeq) return
+    }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
     if (snapshot.unsupported) {
       state.details = {}
@@ -192,28 +219,37 @@ async function refresh(force) {
     const openPaths = shown
       .filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
       .map((repo) => repo.path)
-    await Promise.all(openPaths.map((path) => loadRepo(path)))
+    await Promise.all(openPaths.map((path) => loadRepo(path, token)))
+    if (token !== refreshSeq) return
     const known = new Set(snapshot.repos.map((repo) => repo.path))
     await Promise.all(
       Object.keys(state.ui.open)
         .filter((key) => state.ui.open[key] && key.startsWith('r:') && known.has(splitKey(key.slice(2))[0]))
-        .map((key) => loadCommits(key.slice(2)).catch(() => {
-          state.ui.open[key] = false
-        }))
+        .map((key) =>
+          loadCommits(key.slice(2), false, token).catch(() => {
+            if (token === refreshSeq) state.ui.open[key] = false
+          })
+        )
     )
+    if (token !== refreshSeq) return
     await Promise.all(
       Object.keys(state.ui.open)
         .filter((key) => state.ui.open[key] && key.startsWith('k:') && known.has(splitKey(key.slice(2))[0]))
-        .map((key) => loadCommitFiles(key.slice(2)).catch(() => {
-          state.ui.open[key] = false
-        }))
+        .map((key) =>
+          loadCommitFiles(key.slice(2), token).catch(() => {
+            if (token === refreshSeq) state.ui.open[key] = false
+          })
+        )
     )
+    if (token !== refreshSeq) return
     state.error = ''
   } catch (error) {
-    state.error = error.message || String(error)
+    if (token === refreshSeq) state.error = error.message || String(error)
   } finally {
-    setBusy(false)
-    render(force)
+    if (token === refreshSeq) {
+      setBusy(false)
+      render(force)
+    }
   }
 }
 
@@ -280,29 +316,34 @@ async function toggle(kind, path) {
   render(true)
 }
 
-async function loadRepo(path) {
-  state.details[path] = await orca.plugin.request('scm.repo', { path })
+async function loadRepo(path, token = refreshSeq) {
+  const detail = await orca.plugin.request('scm.repo', { path })
+  if (token === refreshSeq) state.details[path] = detail
+  return detail
 }
 
-async function loadCommits(key, more) {
+async function loadCommits(key, more, token = refreshSeq) {
   const path = key.slice(0, key.indexOf('|'))
   const rest = key.slice(key.indexOf('|') + 1)
   const ref = rest.includes('|') ? rest.slice(rest.indexOf('|') + 1) : rest
   const loaded = state.commits[key]
   if (more) {
     const page = await orca.plugin.request('scm.commits', { path, ref, skip: loaded.commits.length })
+    if (token !== refreshSeq) return
     state.commits[key] = { commits: [...loaded.commits, ...page.commits], more: page.more }
     return
   }
   const first = await orca.plugin.request('scm.commits', { path, ref })
+  if (token !== refreshSeq) return
   if (loaded && loaded.commits[0]?.hash === first.commits[0]?.hash) return
   state.commits[key] = first
 }
 
-async function loadCommitFiles(key) {
+async function loadCommitFiles(key, token = refreshSeq) {
   const path = key.slice(0, key.indexOf('|'))
   const hash = key.slice(key.lastIndexOf('|') + 1)
-  state.files[key] = await orca.plugin.request('scm.commitFiles', { path, hash })
+  const files = await orca.plugin.request('scm.commitFiles', { path, hash })
+  if (token === refreshSeq) state.files[key] = files
 }
 
 function refKey(repo, item) {
