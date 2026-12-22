@@ -2,7 +2,7 @@
 // checked against the current workspace scan.
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
@@ -32,6 +32,12 @@ export function safeRepoFile(repo: string, file: string): string {
   if (typeof file !== 'string' || !file || file.includes('\0')) throw new GitError('Invalid file path.')
   const abs = resolve(repo, file)
   if (abs === resolve(repo) || !isInside(repo, abs)) throw new GitError('File is outside the repository.')
+  const parent = dirname(abs)
+  if (existsSync(parent)) {
+    const realRepo = realpathSync(resolve(repo))
+    const realParent = realpathSync(parent)
+    if (realParent !== realRepo && !isInside(realRepo, realParent)) throw new GitError('File is outside the repository.')
+  }
   return file
 }
 
@@ -44,29 +50,50 @@ export function workspaceRelative(workspace: string, repo: string, file: string)
 }
 
 export function findRepos(root: string, options: { maxDepth?: number; maxRepos?: number } = {}): string[] {
+  return scanRepos(root, options).repos
+}
+
+export function scanRepos(
+  root: string,
+  options: { maxDepth?: number; maxRepos?: number } = {}
+): { repos: string[]; truncated: boolean } {
   const maxDepth = options.maxDepth ?? SCAN_MAX_DEPTH
   const maxRepos = options.maxRepos ?? SCAN_MAX_REPOS
   const found: string[] = []
+  let truncated = false
   const walk = (dir: string, depth: number) => {
-    if (found.length >= maxRepos) return
+    if (found.length >= maxRepos) {
+      truncated = true
+      return
+    }
     let entries
     try {
       entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    if (entries.some((entry) => entry.name === '.git')) {
-      found.push(dir)
-      if (found.length >= maxRepos) return
+    if (entries.some((entry) => entry.name === '.git')) found.push(dir)
+    const children = entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !SCAN_SKIP.has(entry.name))
+    if (depth >= maxDepth) {
+      if (children.some((entry) => hasRepo(join(dir, entry.name)))) truncated = true
+      return
     }
-    if (depth >= maxDepth) return
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.isSymbolicLink() || SCAN_SKIP.has(entry.name)) continue
-      walk(join(dir, entry.name), depth + 1)
+    for (const entry of children) walk(join(dir, entry.name), depth + 1)
+  }
+  const hasRepo = (dir: string): boolean => {
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return false
     }
+    if (entries.some((entry) => entry.name === '.git')) return true
+    return entries.some(
+      (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !SCAN_SKIP.has(entry.name) && hasRepo(join(dir, entry.name))
+    )
   }
   walk(resolve(root), 0)
-  return found
+  return { repos: found, truncated }
 }
 
 export async function summarizeRepos(
@@ -155,7 +182,9 @@ export function readCommitDraft(repo: string): { branch: string; files: string; 
 }
 
 export function stageFile(repo: string, file: string): void {
-  git(repo, ['add', '--', safeRepoFile(repo, file)])
+  const path = safeRepoFile(repo, file)
+  refuseNestedRepo(repo, path)
+  git(repo, ['add', '--', path])
 }
 
 export function unstageFile(repo: string, file: string): void {
@@ -165,13 +194,15 @@ export function unstageFile(repo: string, file: string): void {
 }
 
 export function stageFiles(repo: string, files: string[]): void {
-  if (files.length === 0) throw new GitError('Nothing to stage.')
-  git(repo, ['add', '--', ...files.map((file) => safeRepoFile(repo, file))])
+  const paths = files.map((file) => safeRepoFile(repo, file)).filter((file) => !isNestedRepoPath(repo, file))
+  if (paths.length === 0) throw new GitError('Nothing to stage.')
+  git(repo, ['add', '--', ...paths])
 }
 
 export function discardFile(repo: string, file: string, group: ScmFile['group']): void {
   const path = safeRepoFile(repo, file)
   if (group === 'untracked') {
+    refuseNestedRepo(repo, path)
     removeUntracked(repo, path)
     return
   }
@@ -184,8 +215,9 @@ export function discardFile(repo: string, file: string, group: ScmFile['group'])
 }
 
 export function discardFiles(repo: string, files: { path: string; group: ScmFile['group'] }[]): void {
-  if (files.length === 0) throw new GitError('Nothing to discard.')
-  for (const file of files) discardFile(repo, file.path, file.group)
+  const kept = files.filter((file) => file.group !== 'untracked' || !isNestedRepoPath(repo, file.path))
+  if (kept.length === 0) throw new GitError('Nothing to discard.')
+  for (const file of kept) discardFile(repo, file.path, file.group)
 }
 
 function removeUntracked(repo: string, file: string): void {
@@ -202,7 +234,7 @@ export function commitRepo(repo: string, message: string): void {
   const status = readStatus(repo)
   if (!status.files.some((file) => file.group === 'staged')) {
     if (status.files.length === 0) throw new GitError('Nothing to commit.')
-    git(repo, ['add', '-A'])
+    git(repo, ['add', '--', ...[...new Set(status.files.map((file) => file.path))].map((file) => safeRepoFile(repo, file))])
   }
   git(repo, ['commit', '-m', text])
 }
@@ -264,6 +296,7 @@ export const GIT_OPS: readonly GitOp[] = [
   'forcePush',
   'revert',
   'abortMerge',
+  'continueMerge',
   'continueRebase',
   'abortRebase',
   'continueCherryPick',
@@ -284,6 +317,7 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
     return
   }
   if (op === 'abortMerge') return void git(repo, ['merge', '--abort'])
+  if (op === 'continueMerge') return void git(repo, ['-c', 'core.editor=true', 'merge', '--continue'])
   if (op === 'abortRebase') return void git(repo, ['rebase', '--abort'])
   if (op === 'continueRebase') return void git(repo, ['-c', 'core.editor=true', 'rebase', '--continue'])
   if (op === 'abortCherryPick') return void git(repo, ['cherry-pick', '--abort'])
@@ -435,7 +469,17 @@ function readStatus(repo: string): Status {
 
 function parseStatus(raw: string, repo = ''): Status {
   const parsed = parsePorcelainV2(raw)
+  if (repo) parsed.files = parsed.files.filter((file) => file.group !== 'untracked' || !isNestedRepoPath(repo, file.path))
   return { ...parsed, token: repo ? readStatusToken(repo, raw, parsed.files) : '' }
+}
+
+function isNestedRepoPath(repo: string, file: string): boolean {
+  const abs = resolve(repo, file.replace(/\/+$/, ''))
+  return abs !== resolve(repo) && isInside(repo, abs) && existsSync(join(abs, '.git'))
+}
+
+function refuseNestedRepo(repo: string, file: string): void {
+  if (isNestedRepoPath(repo, file)) throw new GitError('Cannot change a nested repository from the parent repo.')
 }
 
 function readRefs(repo: string): { branches: ScmBranch[]; remotes: ScmRef[]; tags: ScmRef[] } {
@@ -542,14 +586,33 @@ function readStatusToken(repo: string, raw: string, files: ScmFile[]): string {
 function readRefsToken(repo: string): string {
   const hash = createHash('sha256')
   for (const dir of gitMetaDirs(repo)) {
-    for (const name of ['HEAD', 'packed-refs', 'logs/HEAD', 'refs/stash', 'FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD']) {
+    for (const name of ['HEAD', 'packed-refs', 'logs/HEAD', 'FETCH_HEAD', 'ORIG_HEAD', 'MERGE_HEAD']) {
       hash.update(`|${name}:${statKey(dir, name)}`)
     }
-    for (const name of ['refs', 'refs/heads', 'refs/tags', 'refs/remotes']) {
-      hash.update(`|${name}:${statKey(dir, name)}`)
-    }
+    hashRefTree(join(dir, 'refs'), hash)
   }
   return hash.digest('hex').slice(0, 24)
+}
+
+function hashRefTree(dir: string, hash: ReturnType<typeof createHash>): void {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    hash.update('|-')
+    return
+  }
+  try {
+    const stat = lstatSync(dir)
+    hash.update(`|${stat.ino}:${stat.mtimeMs}`)
+  } catch {
+    hash.update('|-')
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    hash.update(`|${entry.name}:${statKey(dir, entry.name)}`)
+    if (entry.isDirectory() && !entry.isSymbolicLink()) hashRefTree(join(dir, entry.name), hash)
+  }
 }
 
 function readStashes(repo: string): ScmStash[] {
@@ -579,7 +642,20 @@ function remoteName(repo: string): string {
 }
 
 function safeRef(ref: string): void {
-  if (!ref || ref.includes('\0') || ref.startsWith('-') || ref.includes('..') || /\s/.test(ref) || !/^[\w./@{}+-]+$/.test(ref)) {
+  if (
+    !ref ||
+    ref.includes('\0') ||
+    ref.startsWith('-') ||
+    ref.startsWith('/') ||
+    ref.endsWith('/') ||
+    ref.endsWith('.') ||
+    ref.includes('..') ||
+    ref.includes('//') ||
+    /\s/.test(ref) ||
+    /[~^:?*[\\\x00-\x1f\x7f]/.test(ref) ||
+    (ref.includes('@{') && !/^stash@\{\d+\}$/.test(ref)) ||
+    ref.split('/').some((part) => !part || part.startsWith('.') || part.endsWith('.lock'))
+  ) {
     throw new GitError('Invalid ref name.')
   }
 }

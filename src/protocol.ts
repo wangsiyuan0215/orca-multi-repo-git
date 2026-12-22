@@ -80,6 +80,7 @@ export type ScmSnapshot = {
   unsupported: string | null
   workspaceId: string | null
   workspacePath: string | null
+  scanNote: string | null
   repos: ScmRepoSummary[]
 }
 
@@ -124,6 +125,7 @@ export type GitOp =
   | 'forcePush'
   | 'revert'
   | 'abortMerge'
+  | 'continueMerge'
   | 'continueRebase'
   | 'abortRebase'
   | 'continueCherryPick'
@@ -157,6 +159,7 @@ declare module 'orca' {
     'scm.commitInfo': { input: { path: string; hash: string }; output: ScmCommitInfo }
     'scm.patch': { input: { path: string; hash: string }; output: { patch: string } }
     'scm.open': { input: { path: string; file: string }; output: { opened: true } }
+    'scm.copy': { input: { text: string }; output: { copied: true } }
   }
   interface PluginPanelEvents {
     'scm.changed': { workspaceId: string | null }

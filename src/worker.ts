@@ -1,5 +1,6 @@
 // Trusted worker: resolve the focused local workspace, scan its git repos, and
 // run git only on paths that scan returned.
+import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { generateCommitMessage, stopCommitMessage } from './commit-ai'
@@ -7,7 +8,7 @@ import {
   checkoutRef,
   commitRepo,
   fetchRepo,
-  findRepos,
+  scanRepos,
   GitError,
   GIT_OPS,
   pullRepo,
@@ -33,7 +34,7 @@ import type { GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protoc
 type Workspace = { id: string; path: string }
 
 const locks = new Map<string, Promise<unknown>>()
-const repoCache = new Map<string, { at: number; repos: string[] }>()
+const repoCache = new Map<string, { at: number; repos: string[]; truncated: boolean }>()
 // shortcut: new or deleted nested repos show up within this TTL, or at once when a request names an unknown one
 const REPO_SCAN_TTL_MS = 30_000
 
@@ -106,6 +107,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return withRepo(workspace, path, () => ({ patch: readPatch(path, hashOf(input)) }))
   })
 
+  orca.panels.handle('scm.copy', async (input) => {
+    const text = field(input, 'text')
+    if (text === undefined) throw fail('invalid_params', 'Missing copy text.')
+    if (text.length > 1_000_000) throw fail('invalid_params', 'Copy text is too large.')
+    writeClipboard(text)
+    return { copied: true as const }
+  })
+
   orca.panels.handle('scm.open', async (input) => {
     const workspace = await requireLocalWorkspace(orca)
     const path = repoPath(input)
@@ -144,14 +153,16 @@ function decorateFile(file: ScmFile): ScmFile {
 
 async function snapshot(orca: OrcaWorkerApi): Promise<ScmSnapshot> {
   const place = await locateWorkspace(orca)
-  if (place.unsupported || !place.workspacePath) return { ...place, repos: [] }
+  if (place.unsupported || !place.workspacePath) return { ...place, scanNote: null, repos: [] }
+  const scan = knownScan(place.workspacePath)
   return {
     ...place,
-    repos: await summarizeRepos(place.workspacePath, knownRepos(place.workspacePath), (path, work) => lock(resolve(path), work))
+    scanNote: scan.truncated ? 'Some repositories were skipped because the workspace scan hit its limit.' : null,
+    repos: await summarizeRepos(place.workspacePath, scan.repos, (path, work) => lock(resolve(path), work))
   }
 }
 
-async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, 'repos'>> {
+async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, 'repos' | 'scanNote'>> {
   const focused = await orca.host.call('workspace.readContext', {})
   if (!focused?.workspaceId) return { unsupported: 'No workspace is focused.', workspaceId: null, workspacePath: null }
   const listed = await orca.host.call('workspace.list', {})
@@ -163,12 +174,17 @@ async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, '
   return { unsupported: null, workspaceId: row.id, workspacePath: row.path }
 }
 
-function knownRepos(workspacePath: string, fresh = false): string[] {
+function knownScan(workspacePath: string, fresh = false): { repos: string[]; truncated: boolean } {
   const cached = repoCache.get(workspacePath)
-  if (!fresh && cached && Date.now() - cached.at < REPO_SCAN_TTL_MS) return cached.repos
-  const repos = findRepos(workspacePath)
-  repoCache.set(workspacePath, { at: Date.now(), repos })
-  return repos
+  if (!fresh && cached && Date.now() - cached.at < REPO_SCAN_TTL_MS) return cached
+  const scan = scanRepos(workspacePath)
+  const row = { at: Date.now(), repos: scan.repos, truncated: scan.truncated }
+  repoCache.set(workspacePath, row)
+  return row
+}
+
+function knownRepos(workspacePath: string, fresh = false): string[] {
+  return knownScan(workspacePath, fresh).repos
 }
 
 async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
@@ -310,6 +326,17 @@ async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
     release()
     if (locks.get(key) === chained) locks.delete(key)
   }
+}
+
+function writeClipboard(text: string): void {
+  const ok = (bin: string, args: string[], input: string | Buffer) => spawnSync(bin, args, { input }).status === 0
+  const copied =
+    process.platform === 'darwin'
+      ? ok('pbcopy', [], text)
+      : process.platform === 'win32'
+        ? ok('clip', [], Buffer.from('\uFEFF' + text, 'utf16le'))
+        : ok('wl-copy', [], text) || ok('xclip', ['-selection', 'clipboard'], text)
+  if (!copied) throw fail('internal', 'Could not copy.')
 }
 
 function fail(code: string, message: string): Error {

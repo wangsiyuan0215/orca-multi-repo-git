@@ -52,7 +52,7 @@ Destructive actions (discard, reset, delete branch or tag, drop stash, force pus
 
 - Local workspaces only; SSH and WSL workspaces are not supported yet.
 - Diff views stay in Orca's built-in Source Control; clicking a file opens the source file.
-- The panel polls every 4 seconds while open (Orca has no Git status event).
+- The panel polls every 4 seconds while focused, and less often when it is in the background or a refresh is slow (Orca has no Git status event). Workspace scan looks at most 3 folders deep and 64 repos.
 
 ## Develop
 

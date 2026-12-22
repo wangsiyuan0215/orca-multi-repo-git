@@ -51,6 +51,7 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     const worker = await mountWorker(main, { host })
     const snap = await worker.request('scm.snapshot')
     assert.equal(snap.unsupported, null)
+    assert.equal(snap.scanNote, null)
     assert.equal(snap.repos.length, 1)
     assert.equal(snap.repos[0]?.dirty, 1)
 
@@ -104,6 +105,26 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     await worker.deactivate()
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('refuses a copy request with no text', async () => {
+  const worker = await mountWorker(main, { host: mockHost({ results: {} }) })
+  await assert.rejects(() => worker.request('scm.copy', {}), /Missing copy text/)
+  await worker.deactivate()
+})
+
+test('copies text onto the clipboard', async () => {
+  if (process.platform !== 'darwin') return
+  const previous = spawnSync('pbpaste', { encoding: 'utf8' }).stdout
+  const worker = await mountWorker(main, { host: mockHost({ results: {} }) })
+  try {
+    const marker = 'orca-scm-copy-' + Date.now()
+    assert.deepEqual(await worker.request('scm.copy', { text: marker }), { copied: true })
+    assert.equal(spawnSync('pbpaste', { encoding: 'utf8' }).stdout, marker)
+  } finally {
+    spawnSync('pbcopy', [], { input: previous })
+    await worker.deactivate()
   }
 })
 

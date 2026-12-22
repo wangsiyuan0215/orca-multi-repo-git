@@ -14,6 +14,7 @@ const ZH = {
   'Loading branches…': '正在加载分支…',
   'Loading commits…': '正在加载提交…',
   'No Git repositories in this workspace.': '此工作区中没有 Git 仓库。',
+  'Some repositories were skipped because the workspace scan hit its limit.': '工作区扫描达到上限，部分仓库未显示。',
   'No changes': '没有更改',
   'No remote branches': '没有远程分支',
   'No tags': '没有标签',
@@ -107,6 +108,10 @@ const ZH = {
   Cancel: '取消',
   Confirm: '确认',
   OK: '确定',
+  Copy: '复制',
+  'Copy SHA': '复制 SHA',
+  'Copy Message': '复制消息',
+  'Could not copy.': '无法复制。',
   Unavailable: '不可用',
   'Pull Changes': '拉取更改',
   'Push Changes': '推送更改',
@@ -138,7 +143,9 @@ const ZH = {
   'Nothing to commit.': '没有可提交的内容。',
   'Commit message is empty.': '提交消息为空。',
   'Nothing to stage.': '没有可暂存的内容。',
-  'Nothing to discard.': '没有可放弃的内容。'
+  'Nothing to discard.': '没有可放弃的内容。',
+  'Cannot change a nested repository from the parent repo.': '不能从父仓库改动嵌套仓库。',
+  'File is outside the repository.': '文件不在该仓库内。'
 }
 const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
 const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
@@ -499,7 +506,15 @@ let renderedData = ''
 
 function render(force) {
   if (!force && typing()) return
-  const data = JSON.stringify([Math.floor(Date.now() / 60000), state.snapshot, state.details, state.commits, state.files, state.error])
+  const data = JSON.stringify([
+    Math.floor(Date.now() / 60000),
+    state.snapshot,
+    state.details,
+    state.commits,
+    state.files,
+    state.error,
+    state.repoErrors
+  ])
   if (!force && data === renderedData) return
   renderedData = data
   if (force) queueMicrotask(() => (state.toggled = null))
@@ -525,9 +540,10 @@ function render(force) {
     return
   }
   if (snapshot.repos.length === 0) {
-    app.append(empty(t('No Git repositories in this workspace.')))
+    app.append(empty(t(snapshot.scanNote || 'No Git repositories in this workspace.')))
     return
   }
+  if (snapshot.scanNote) app.append(empty(t(snapshot.scanNote)))
   app.append(pane('changes', t('Changes'), snapshot, renderChanges))
   if (state.ui.changes && state.ui.branches) app.append(sash())
   app.append(pane('branches', t('Repositories'), snapshot, renderBranches))
@@ -924,7 +940,7 @@ function commitBox(repo) {
 }
 
 const OPERATION_INFO = {
-  merge: { label: 'Merge in progress', continueOp: null, abortOp: 'abortMerge', abortLabel: 'Abort merge?' },
+  merge: { label: 'Merge in progress', continueOp: 'continueMerge', abortOp: 'abortMerge', abortLabel: 'Abort merge?' },
   rebase: { label: 'Rebase in progress', continueOp: 'continueRebase', abortOp: 'abortRebase', abortLabel: 'Abort rebase?' },
   'cherry-pick': {
     label: 'Cherry-pick in progress',
@@ -1568,7 +1584,9 @@ function repoMenu(repo) {
     { label: t('Stash All Changes…'), disabled: !repo.dirty, action: askOp(repo, 'stash', t('Stash message (optional)'), '', {}, true) },
     { label: t('Apply / Pop a Stash…'), submenu: () => stashMenu(repo) },
     '-',
-    { label: t('Refresh'), action: () => refresh(true) }
+    { label: t('Refresh'), action: () => refresh(true) },
+    '-',
+    { label: t('Copy'), action: () => copyText(repo.name) }
   ]
 }
 
@@ -1612,7 +1630,9 @@ function refMenu(repo, item) {
     item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}? This cannot be undone.', ref)) },
     '-',
     { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
-    item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) }
+    item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
+    '-',
+    { label: t('Copy'), action: () => copyText(ref) }
   ].filter(Boolean)
   return items.filter((entry, index) => entry !== '-' || (index > 0 && index < items.length - 1 && items[index + 1] !== '-'))
 }
@@ -1637,8 +1657,32 @@ function commitMenu(repo, commit) {
     orca.files && { label: t('Create Patch…'), action: () => savePatch(repo, ref) },
     { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
     '-',
-    { label: t('Refresh'), action: () => refresh(true) }
+    { label: t('Refresh'), action: () => refresh(true) },
+    '-',
+    { label: t('Copy'), action: () => copyText(commit.subject || commit.hash) },
+    { label: t('Copy SHA'), action: () => copyText(commit.hash) },
+    { label: t('Copy Message'), action: () => copyCommitMessage(repo, commit.hash) }
   ].filter(Boolean)
+}
+
+async function copyText(value) {
+  try {
+    await orca.plugin.request('scm.copy', { text: String(value ?? '') })
+  } catch {
+    state.error = t('Could not copy.')
+    render(true)
+  }
+}
+
+async function copyCommitMessage(repo, hash) {
+  const key = repo.path + '|' + hash
+  try {
+    if (!cardCache[key]) cardCache[key] = await orca.plugin.request('scm.commitInfo', { path: repo.path, hash })
+    await copyText(cardCache[key].message)
+  } catch (error) {
+    state.error = error.message || String(error)
+    render(true)
+  }
 }
 
 async function savePatch(repo, hash) {

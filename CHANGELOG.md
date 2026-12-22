@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.0 — 2026-12-22
+
+### Features
+
+- A merge, rebase, cherry-pick, revert, or patch apply in progress shows a banner with the conflict count, Continue, and Abort.
+- Each repo highlights its next action: Commit, Pull, Sync, Push, or Publish Branch.
+- Right-click a repo, branch, tag, or commit to copy its name. Commits can also copy the SHA or the full message.
+
+### Bug Fixes
+
+- A repo that fails to load shows its own error; the rest of the panel still works.
+- Nested repositories are not listed as untracked folders in the parent, and parent discard, stage, or commit will not delete or add them.
+- File paths that leave the repository through a symlink are refused.
+- Branch names with Unicode characters or `#` can be used.
+- Publishing a branch uses the configured push remote.
+- Stopping AI commit-message generation kills the agent; a stuck run times out.
+- The scan-limit note appears only when a repository was actually skipped.
+
+### Improvements
+
+- The commit message box uses the same corner radius as the Commit button.
+- The panel still refreshes every 4 seconds while focused, and less often when it is in the background or a refresh is slow.
+- Workspace scan looks at most 3 folders deep and 64 repos, skips symlink folders, and says so when something was left out.
+
 ## 1.1.1 — 2026-12-22
 
 ### Features

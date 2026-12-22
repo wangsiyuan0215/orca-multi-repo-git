@@ -9,6 +9,7 @@ import {
   commitRepo,
   COMMIT_PAGE,
   findRepos,
+  scanRepos,
   isInside,
   pushRepo,
   readCommitFiles,
@@ -54,6 +55,8 @@ test('finds a parent repo and a nested child repo', async () => {
     assert.equal(summary[0]?.parentRel, null)
     assert.equal(summary[1]?.parentRel, '.')
     assert.equal(summary[0]?.upstream, null)
+    assert.equal(summary[0]?.dirty, 0)
+    assert.equal(readRepo(root).files.some((file) => file.path === 'child' || file.path === 'child/'), false)
     assert.equal(isInside(root, child), true)
     assert.equal(isInside(root, join(root, '..')), false)
   } finally {
@@ -96,11 +99,15 @@ test('switches branches', () => {
     git(root, ['switch', '-c', 'topic'])
     git(root, ['branch', 'zeta'])
     git(root, ['branch', 'alpha'])
+    git(root, ['branch', '功能'])
+    checkoutBranch(root, '功能')
+    assert.equal(readRepo(root).branches.find((branch) => branch.current)?.name, '功能')
     checkoutBranch(root, 'main')
     const detail = readRepo(root)
     assert.equal(detail.branches.find((branch) => branch.current)?.name, 'main')
+    assert.equal(detail.branches.some((branch) => branch.name === '功能'), true)
     assert.deepEqual(
-      detail.branches.map((branch) => branch.name),
+      detail.branches.map((branch) => branch.name).filter((name) => name !== '功能'),
       ['main', 'alpha', 'topic', 'zeta']
     )
   } finally {
@@ -125,6 +132,16 @@ test('marks merge conflicts and keeps repo files inside the workspace', () => {
     assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'conflict' && file.label === 'C'), true)
     assert.equal(workspaceRelative(root, root, 'README.md'), 'README.md')
     assert.throws(() => safeRepoFile(root, '../secret'), /outside/)
+    writeFileSync(join(root, 'README.md'), 'resolved\n')
+    stageFile(root, 'README.md')
+    runOp(root, 'continueMerge')
+    detail = readRepo(root)
+    assert.equal(detail.operation, null)
+    assert.equal(detail.files.some((file) => file.group === 'conflict'), false)
+    git(root, ['reset', '--hard', 'HEAD~1'])
+    const mergeAgain = spawnSync('git', ['merge', 'other'], { cwd: root, encoding: 'utf8' })
+    assert.notEqual(mergeAgain.status, 0)
+    detail = readRepo(root)
     runOp(root, 'abortMerge')
     detail = readRepo(root)
     assert.equal(detail.operation, null)
@@ -183,6 +200,47 @@ test('stages and discards working tree files', () => {
   }
 })
 
+test('does not discard, stage, or commit a nested repository from the parent', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-nested-ops-'))
+  try {
+    initRepo(root)
+    const child = join(root, 'child')
+    initRepo(child)
+    writeFileSync(join(child, 'secret.txt'), 'keep\n')
+    assert.throws(() => discardFile(root, 'child/', 'untracked'), /nested repository/)
+    assert.equal(existsSync(join(child, '.git')), true)
+    assert.equal(existsSync(join(child, 'secret.txt')), true)
+    assert.throws(() => stageFile(root, 'child/'), /nested repository/)
+    assert.throws(() => commitRepo(root, 'oops'), /Nothing to commit/)
+    writeFileSync(join(root, 'notes.txt'), 'n\n')
+    commitRepo(root, 'add notes')
+    const listed = spawnSync('git', ['ls-files', '-s'], { cwd: root, encoding: 'utf8' }).stdout
+    assert.equal(listed.includes('child'), false)
+    assert.equal(existsSync(join(child, 'secret.txt')), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('refuses a file path that walks through a symlink out of the repo', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-symlink-'))
+  const outside = mkdtempSync(join(tmpdir(), 'scm-symlink-out-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(outside, 'secret.txt'), 'outside\n')
+    symlinkSync(outside, join(root, 'out'))
+    assert.throws(() => safeRepoFile(root, 'out/secret.txt'), /outside/)
+    assert.throws(() => discardFile(root, 'out/secret.txt', 'untracked'), /outside/)
+    assert.equal(existsSync(join(outside, 'secret.txt')), true)
+    discardFile(root, 'out', 'untracked')
+    assert.equal(existsSync(join(root, 'out')), false)
+    assert.equal(existsSync(join(outside, 'secret.txt')), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
 test('detects and aborts a conflicting rebase', () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-rebase-'))
   try {
@@ -233,6 +291,16 @@ test('parses porcelain v2 staged and unstaged states', () => {
     const renamed = readRepo(root)
     assert.equal(renamed.files.some((file) => file.path === 'NOTES.md' && file.group === 'staged' && file.label === 'R'), true)
     git(root, ['commit', '-m', 'rename'])
+    writeFileSync(join(root, 'my file.txt'), 'spaced\n')
+    git(root, ['add', 'my file.txt'])
+    git(root, ['commit', '-m', 'spaced'])
+    git(root, ['mv', 'my file.txt', 'your file.txt'])
+    writeFileSync(join(root, 'your file.txt'), 'spaced again\n')
+    const spaced = readRepo(root)
+    assert.equal(spaced.files.some((file) => file.path === 'your file.txt' && file.group === 'staged' && file.label === 'R'), true)
+    assert.equal(spaced.files.some((file) => file.path === 'your file.txt' && file.group === 'changes' && file.label === 'M'), true)
+    git(root, ['add', 'your file.txt'])
+    git(root, ['commit', '-m', 'spaced rename'])
     writeFileSync(join(root, 'NOTES.md'), 'changed\n')
     stageFile(root, 'NOTES.md')
     writeFileSync(join(root, 'NOTES.md'), 'changed again\n')
@@ -260,6 +328,14 @@ test('tracks change and ref tokens', () => {
     const committed = readRepo(root)
     assert.equal(committed.files.length, 0)
     assert.notEqual(committed.refsToken, dirty.refsToken)
+    git(root, ['branch', 'feature/bar'])
+    const nested = readRepo(root)
+    git(root, ['branch', 'feature/foo'])
+    assert.notEqual(readRepo(root).refsToken, nested.refsToken)
+    git(root, ['commit', '--allow-empty', '-m', 'tip'])
+    const beforeMove = readRepo(root)
+    git(root, ['branch', '-f', 'feature/foo', 'HEAD'])
+    assert.notEqual(readRepo(root).refsToken, beforeMove.refsToken)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -316,8 +392,16 @@ test('bounds repo discovery by depth and count and skips symlinks', () => {
     mkdirSync(join(outside, '.git'), { recursive: true })
     symlinkSync(outside, join(root, 'link'))
     assert.deepEqual(findRepos(root), [root, a, b, c])
+    assert.equal(scanRepos(root).truncated, true)
     assert.deepEqual(findRepos(root, { maxDepth: 1 }), [root, a])
+    assert.equal(scanRepos(root, { maxDepth: 1 }).truncated, true)
     assert.deepEqual(findRepos(root, { maxRepos: 2 }), [root, a])
+    assert.equal(scanRepos(root, { maxRepos: 2 }).truncated, true)
+    assert.equal(scanRepos(root, { maxDepth: 8, maxRepos: 64 }).truncated, false)
+    mkdirSync(join(root, 'src', 'features', 'auth', 'components'), { recursive: true })
+    assert.equal(scanRepos(root).truncated, true)
+    rmSync(join(c, 'd'), { recursive: true, force: true })
+    assert.equal(scanRepos(root).truncated, false)
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
