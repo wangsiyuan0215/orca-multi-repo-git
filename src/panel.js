@@ -164,19 +164,49 @@ const app = document.getElementById('app')
 const errorEl = document.getElementById('error')
 const confirmEl = document.getElementById('confirm')
 let confirmAnswer = null
+
+const SLOW_POLL_MS = 15000
+const MAX_POLL_MS = 30000
 let refreshSeq = 0
 let refreshPromise = null
 let refreshQueued = false
+let pollTimer = 0
+let pollDelay = POLL_MS
 
-orca.plugin.on('scm.changed', () => refresh(true))
-orca.on('workspace.changed', () => refresh(true))
-setInterval(() => {
-  if (!state.busy && !document.hidden && confirmEl.hidden) void refresh(false)
-}, POLL_MS)
+orca.plugin.on('scm.changed', () => void refresh(true))
+orca.on('workspace.changed', () => void refresh(true))
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !state.busy && confirmEl.hidden) void refresh(false)
+  if (!document.hidden) {
+    pollDelay = POLL_MS
+    void refresh(false)
+  }
+  schedulePoll()
 })
+window.addEventListener('focus', () => {
+  pollDelay = POLL_MS
+  void refresh(false)
+  schedulePoll()
+})
+window.addEventListener('blur', schedulePoll)
 void refresh(true)
+schedulePoll()
+
+function pollInterval() {
+  const base = document.hasFocus() ? POLL_MS : SLOW_POLL_MS
+  return Math.max(base, pollDelay)
+}
+
+function schedulePoll() {
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(async () => {
+    if (!document.hidden && !state.busy && confirmEl.hidden) {
+      const started = Date.now()
+      await refresh(false)
+      pollDelay = Date.now() - started > POLL_MS ? Math.min(MAX_POLL_MS, Math.max(POLL_MS, pollDelay * 1.5)) : POLL_MS
+    }
+    schedulePoll()
+  }, pollInterval())
+}
 
 function refresh(force) {
   if (state.busy) {
