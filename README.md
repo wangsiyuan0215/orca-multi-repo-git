@@ -1,5 +1,7 @@
 # Multi-Repo Git
 
+![Multi-Repo Git for Orca](docs/images/hero.png)
+
 **Source Control for every repo in your workspace, in one Orca sidebar panel.**
 
 Monorepo-with-submodules? A parent folder holding a dozen service repos? Orca's built-in Source Control shows one repo at a time. Multi-Repo Git finds every Git repo, nested repo and submodule in the focused workspace and gives each one its own changes list, commit box, branches and history, laid out like Cursor / VS Code Source Control with a GitLens-style branch view.
