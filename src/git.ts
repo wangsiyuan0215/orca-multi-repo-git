@@ -215,6 +215,10 @@ function assembleRepo(
   }
 }
 
+export async function readRemoteUrl(path: string, upstream: string | null): Promise<string> {
+  return pickRemoteUrl(await gitAllowDiffAsync(path, ['remote', '-v']), upstream)
+}
+
 function pickRemoteUrl(listed: string, upstream: string | null): string {
   const fetch = new Map<string, string>()
   for (const line of listed.split('\n')) {
@@ -223,7 +227,7 @@ function pickRemoteUrl(listed: string, upstream: string | null): string {
   }
   const prefer = upstream?.includes('/') ? upstream.slice(0, upstream.indexOf('/')) : ''
   const url = (prefer && fetch.get(prefer)) || fetch.get('origin') || fetch.values().next().value || ''
-  return url.replace(/^(https?:\/\/)[^/@\s]+@/i, '$1')
+  return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1')
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {

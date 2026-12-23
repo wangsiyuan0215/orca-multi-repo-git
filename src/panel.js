@@ -298,8 +298,7 @@ async function doRefresh(force, token) {
       return
     }
     const shown = shownRepos(snapshot)
-    const only = shown.length === 1 ? shown[0] : null
-    const openRepos = shown.filter((repo) => only || isOpen('c', repo.path) || isOpen('b', repo.path))
+    const openRepos = shown.filter((repo) => isOpen('c', repo.path) || isOpen('b', repo.path))
     await Promise.all(
       openRepos.map(async (repo) => {
         if (repo.error) {
@@ -395,9 +394,11 @@ async function loadUi(workspaceId) {
       sortBy: stored.sortBy === 'name' || stored.sortBy === 'status' ? stored.sortBy : 'path',
       hidden: stored.hidden && typeof stored.hidden === 'object' ? stored.hidden : {}
     }
-  } else if (state.snapshot?.repos[0]) {
-    state.ui.open['c:' + state.snapshot.repos[0].path] = true
-    state.ui.open['b:' + state.snapshot.repos[0].path] = true
+  }
+  const first = state.snapshot?.repos[0]
+  if (first) {
+    if (!Object.hasOwn(state.ui.open, 'c:' + first.path)) state.ui.open['c:' + first.path] = true
+    if (!Object.hasOwn(state.ui.open, 'b:' + first.path)) state.ui.open['b:' + first.path] = true
   }
 }
 
@@ -647,8 +648,6 @@ function pane(key, title, snapshot, body) {
       }),
       spinBtn(t('Refresh'), () => refresh(true))
     )
-    const only = shownRepos(snapshot)
-    if (only.length === 1) actions.append(moreBtn(only[0]))
     const viewBtn = iconBtn(chrome('ellipsis'), t('View & Sort'), () => openMenu(viewBtn, viewSortMenu(snapshot)))
     viewBtn.setAttribute('aria-haspopup', 'menu')
     actions.append(viewBtn)
@@ -757,20 +756,18 @@ function viewSortMenu(snapshot) {
 function renderChanges(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
-  const repos = shownRepos(snapshot)
-  const single = repos.length === 1
-  for (const repo of repos) box.append(changeRepo(repo, single))
+  for (const repo of shownRepos(snapshot)) box.append(changeRepo(repo))
   return box
 }
 
-function changeRepo(repo, single) {
+function changeRepo(repo) {
   const wrap = document.createElement('div')
   wrap.className = 'repo'
-  const open = single || isOpen('c', repo.path)
-  if (!single) wrap.append(repoHead(repo, open, 'c'))
+  const open = isOpen('c', repo.path)
+  wrap.append(repoHead(repo, open, 'c'))
   if (!open) return wrap
   const body = document.createElement('div')
-  body.className = single ? 'repo-files' : 'repo-body'
+  body.className = 'repo-body'
   enter(body, 'c:' + repo.path)
   const error = repo.error || state.repoErrors[repo.path]
   if (error) {
@@ -815,7 +812,7 @@ function groupBlocks(files) {
 
 function changesExpanded(snapshot) {
   const repos = shownRepos(snapshot)
-  return repos.length === 1 || repos.every((repo) => isOpen('c', repo.path))
+  return repos.length > 0 && repos.every((repo) => isOpen('c', repo.path))
 }
 
 async function setChangesExpanded(snapshot, open) {
@@ -888,8 +885,11 @@ function repoHead(repo, open, kind) {
   const primary = primaryKey(repo)
   if (kind === 'c') {
     const syncBtn = iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
+    syncBtn.classList.add('spin')
     if (primary === 'sync') syncBtn.classList.add('primary')
-    actions.append(syncBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
+    const stashBtn = iconBtn(chrome('download'), t('Stash All Changes…'), () => askStash(repo, stashBtn))
+    stashBtn.disabled = !repo.dirty || Boolean(repo.error || state.repoErrors[repo.path] || commitBlocked(repo))
+    actions.append(syncBtn, stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
   } else {
     const behind = repo.behind > 0
     if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
@@ -1155,16 +1155,14 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
 function renderBranches(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
-  const repos = shownRepos(snapshot)
-  const single = repos.length === 1
-  for (const repo of repos) box.append(branchRepo(repo, single))
+  for (const repo of shownRepos(snapshot)) box.append(branchRepo(repo))
   return box
 }
 
-function branchRepo(repo, single) {
+function branchRepo(repo) {
   const wrap = document.createElement('div')
   wrap.className = 'repo'
-  const open = single || isOpen('b', repo.path)
+  const open = isOpen('b', repo.path)
   wrap.append(repoHead(repo, open, 'b'))
   if (!open) return wrap
   const body = document.createElement('div')
@@ -1665,6 +1663,12 @@ function gitOp(repo, op, extra, warning) {
     if (warning && !(await askConfirm(warning, t('Confirm')))) return
     await run(repo.path, 'scm.op', { path: repo.path, op, ...extra }, 120000)
   }
+}
+
+function askStash(repo, anchor) {
+  menuAnchor = anchor
+  menuBox = anchor.getBoundingClientRect()
+  return askOp(repo, 'stash', t('Stash message (optional)'), '', {}, true)()
 }
 
 function askOp(repo, op, label, value, extra, optional) {

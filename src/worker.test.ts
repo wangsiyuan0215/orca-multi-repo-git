@@ -1,7 +1,8 @@
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
@@ -271,3 +272,183 @@ test('marks SSH workspaces unsupported', async () => {
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
+
+function localWorkspaceHost(path: string): ReturnType<typeof mockHost> {
+  return mockHost({
+    results: {
+      'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+      'workspace.list': {
+        workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path, branch: 'main', hostId: 'local' }],
+        truncated: false
+      }
+    }
+  })
+}
+
+test('shows the parent branch and sync counts in the status bar', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-'))
+  const remote = mkdtempSync(join(tmpdir(), 'scm-status-remote-'))
+  const other = mkdtempSync(join(tmpdir(), 'scm-status-other-'))
+  try {
+    git(remote, ['init', '--bare', '-b', 'main'])
+    initRepo(root)
+    git(root, ['remote', 'add', 'origin', remote])
+    git(root, ['push', '-u', 'origin', 'main'])
+    git(tmpdir(), ['clone', remote, other])
+    git(other, ['config', 'user.email', 'git@example.test'])
+    git(other, ['config', 'user.name', 'Git Test'])
+    writeFileSync(join(other, 'remote.txt'), 'remote\n')
+    git(other, ['add', 'remote.txt'])
+    git(other, ['commit', '-m', 'remote'])
+    git(other, ['push'])
+    writeFileSync(join(root, 'local.txt'), 'local\n')
+    git(root, ['add', 'local.txt'])
+    git(root, ['commit', '-m', 'local'])
+
+    const host = localWorkspaceHost(root)
+    const worker = await mountWorker(main, { host })
+    try {
+      await worker.request('scm.fetch', { path: root })
+      let last = lastStatus(host, 'parent')
+      assert.equal(last.visible, true)
+      assert.equal(last.icon, 'branch')
+      assert.equal(last.text, 'main\u00a0\u00a0\u00a0↓1 ↑1')
+      assert.equal(last.tooltip, `${remote} · main`)
+
+      await worker.command('scm.syncParent')
+      assert.equal(
+        host.callsOf('statusBar.update').some((call) => {
+          const row = call as Record<string, unknown>
+          return /Loading…|加载中…/.test(String(row.text)) && row.tooltip === `${remote} · main`
+        }),
+        true
+      )
+      last = lastStatus(host, 'parent')
+      assert.equal(last.icon, 'branch')
+      assert.equal(last.text, 'main')
+      assert.equal(last.tooltip, `${remote} · main`)
+      assert.match(gitStatus(root), /# branch\.ab \+0 -0/)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(remote, { recursive: true, force: true })
+    rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('shows the worktree branch and hides the status bar without a parent repo', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-wt-'))
+  const worktree = join(root, '..', 'scm-status-wt-branch-' + Date.now())
+  const folder = mkdtempSync(join(tmpdir(), 'scm-status-folder-'))
+  try {
+    initRepo(root)
+    git(root, ['worktree', 'add', '-b', 'feature', worktree])
+    const wtHost = localWorkspaceHost(worktree)
+    const wtWorker = await mountWorker(main, { host: wtHost })
+    try {
+      const last = lastStatus(wtHost, 'parent')
+      assert.equal(last.visible, true)
+      assert.equal(last.icon, 'branch')
+      assert.equal(last.text, 'feature')
+      assert.equal(last.tooltip, 'feature')
+    } finally {
+      await wtWorker.deactivate()
+    }
+
+    mkdirSync(join(folder, 'child'))
+    initRepo(join(folder, 'child'))
+    const folderHost = localWorkspaceHost(folder)
+    const folderWorker = await mountWorker(main, { host: folderHost })
+    try {
+      const last = lastStatus(folderHost, 'parent')
+      assert.equal(last.visible, false)
+    } finally {
+      await folderWorker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(worktree, { recursive: true, force: true })
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('updates the status bar when the focused workspace changes', async () => {
+  const first = mkdtempSync(join(tmpdir(), 'scm-status-a-'))
+  const second = mkdtempSync(join(tmpdir(), 'scm-status-b-'))
+  try {
+    initRepo(first)
+    initRepo(second)
+    git(second, ['switch', '-c', 'feat'])
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'one', terminals: [] },
+        'workspace.list': {
+          workspaces: [
+            { id: 'ws1', kind: 'worktree', name: 'one', path: first, branch: 'main', hostId: 'local' },
+            { id: 'ws2', kind: 'worktree', name: 'two', path: second, branch: 'feat', hostId: 'local' }
+          ],
+          truncated: false
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      assert.equal(lastStatus(host, 'parent').text, 'main')
+      host.respond('workspace.readContext', { workspaceId: 'ws2', branch: 'feat', displayName: 'two', terminals: [] })
+      await worker.emit('workspace.changed', {
+        context: { workspaceId: 'ws2', branch: 'feat', displayName: 'two', terminals: [] }
+      })
+      assert.equal(lastStatus(host, 'parent').text, 'feat')
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(first, { recursive: true, force: true })
+    rmSync(second, { recursive: true, force: true })
+  }
+})
+
+test('shows Chinese loading text for a zh language pack', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-zh-'))
+  const dbDir = mkdtempSync(join(tmpdir(), 'scm-status-lang-'))
+  const dbPath = join(dbDir, 'profile-state.db')
+  const previousDb = process.env.ORCA_PROFILE_DB
+  try {
+    initRepo(root)
+    const db = new DatabaseSync(dbPath)
+    db.exec('CREATE TABLE profile_state_documents (domain TEXT, payload TEXT)')
+    db.prepare('INSERT INTO profile_state_documents (domain, payload) VALUES (?, ?)').run(
+      'settings',
+      JSON.stringify({ uiLanguage: 'plugin:acme.zh-pack/zh' })
+    )
+    db.close()
+    process.env.ORCA_PROFILE_DB = dbPath
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+    const host = localWorkspaceHost(root)
+    const worker = await mountWorker(main, { host })
+    try {
+      await worker.command('scm.syncParent').catch(() => {})
+      assert.equal(
+        host.callsOf('statusBar.update').some((call) => String((call as Record<string, unknown>).text).includes('加载中…')),
+        true
+      )
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    if (previousDb === undefined) delete process.env.ORCA_PROFILE_DB
+    else process.env.ORCA_PROFILE_DB = previousDb
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dbDir, { recursive: true, force: true })
+  }
+})
+
+function gitStatus(cwd: string): string {
+  return spawnSync('git', ['status', '--porcelain=v2', '--branch'], { cwd, encoding: 'utf8' }).stdout
+}
+
+function lastStatus(host: ReturnType<typeof mockHost>, id: string): Record<string, unknown> {
+  return host.callsOf('statusBar.update').filter((call) => (call as Record<string, unknown>).id === id).at(-1) as Record<string, unknown>
+}

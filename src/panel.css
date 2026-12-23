@@ -302,6 +302,12 @@ textarea:focus-visible {
   background: var(--orca-secondary);
   color: var(--orca-secondary-foreground);
 }
+.icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+}
 .icon.tab.active {
   background: var(--orca-muted);
   color: var(--orca-foreground);
@@ -426,8 +432,7 @@ textarea {
 .repo-body {
   --indent: 32px;
 }
-.pane.changes .repo-body,
-.pane.changes .repo-files {
+.pane.changes .repo-body {
   padding-bottom: 6px;
 }
 .pane.branches .repo-body {

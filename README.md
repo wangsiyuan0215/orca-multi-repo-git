@@ -4,7 +4,7 @@
 
 **Source Control for every repo in your workspace, in one Orca sidebar panel.**
 
-Monorepo-with-submodules? A parent folder holding a dozen service repos? Orca's built-in Source Control shows one repo at a time. Multi-Repo Git finds every Git repo, nested repo and submodule in the focused workspace and gives each one its own changes list, commit box, branches and history, laid out like Cursor / VS Code Source Control with a GitLens-style branch view.
+Monorepo-with-submodules? A parent folder holding a dozen service repos? Orca's built-in Source Control shows one repo at a time. Multi-Repo Git finds every Git repo, nested repo and submodule in the focused workspace and gives each one its own changes list, commit box, branches and history, laid out like Cursor / VS Code Source Control with a GitLens-style branch view. The status bar shows the parent repo's branch; click it to sync.
 
 ![Multi-Repo Git in Orca's right sidebar](docs/images/overview-light.png)
 
@@ -14,13 +14,14 @@ Monorepo-with-submodules? A parent folder holding a dozen service repos? Orca's 
 orca plugin install wangsiyuan0215/orca-multi-repo-git
 ```
 
-Then open **Multi-Repo Git** from Orca's right sidebar.
+Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the parent repository branch.
 
 ## Features
 
-- **All repos, one panel.** Parent repo, nested child repos and submodules are discovered automatically; new repos appear within 30 seconds.
+- **All repos, one panel.** Parent repo, nested child repos and submodules are discovered automatically; new repos appear within 30 seconds. A workspace with one repo still collapses Changes and Repositories.
 - **Changes like Cursor / VS Code.** Staged and unstaged files per repo, tree or list view, stage / unstage / discard, click a changed file to open its diff in the editor.
-- **Commit from anywhere.** Commit box per repo with `⌘↵`, plus Sync, Pull, Fetch, Push and Refresh buttons on each repo header.
+- **Commit from anywhere.** Commit box per repo with `⌘↵`, plus Sync, Stash, Refresh and ⋯ on each Changes header. Pull, Fetch and Push stay on the Repositories header.
+- **Status bar sync.** The parent branch stays in the status bar. Hover shows the remote URL and branch; click to fetch, merge a diverged upstream, then push. While it runs the item says Loading… / 加载中….
 - **AI commit messages.** Uses the agent, model and arguments you configured in Orca's Source Control AI settings. Click again to stop.
 - **Repositories pane.** Local branches, remotes, stashes and tags per repo, with ahead/behind counts and upstream tracking.
 - **Commit history.** Paged commit list per branch, files per commit, and a GitLens-style hover card with author, full message, refs and line stats.

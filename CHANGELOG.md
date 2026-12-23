@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0 — 2026-12-23
+
+### Features
+
+- The status bar shows the parent repository branch. Hover shows the remote URL and branch; click to sync that repo.
+- Each Changes repo header has a Stash button.
+- A workspace with one repo can collapse Changes and Repositories.
+
+### Bug Fixes
+
+- Hover and status-bar remote URLs hide credentials for every URL scheme.
+
+### Improvements
+
+- Sync on a Changes repo header shows a spinning icon while it runs.
+
 ## 1.3.0 — 2026-12-23
 
 ### Features

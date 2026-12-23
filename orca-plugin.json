@@ -2,26 +2,26 @@
   "manifestVersion": 2,
   "id": "multi-repo-git",
   "name": "Multi-Repo Git",
-  "version": "1.3.0",
-  "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel.",
+  "version": "1.4.0",
+  "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel, plus a status-bar sync for the parent repo.",
   "author": { "name": "wangsiyuan0215" },
   "repository": "https://github.com/wangsiyuan0215/orca-multi-repo-git",
   "license": "MIT",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "Multi-Repo Git hero: the panel listing nested repos, with a branch right-click menu."
+    "alt": "Multi-Repo Git hero: the panel listing nested repos, a branch right-click menu, and the parent branch in the status bar."
   },
   "screenshots": [
     {
       "path": "media/screenshot-light.png",
-      "alt": "The panel in the light theme: changes and commit for nested repos, beside a commit hover card with author, message and line stats.",
+      "alt": "The panel in the light theme: changes, stash and commit for nested repos, beside a commit hover card with author, message and line stats.",
       "caption": "Every repo, one panel",
       "theme": "light"
     },
     {
       "path": "media/screenshot-dark.png",
-      "alt": "The same overview in the dark theme, beside a branch right-click menu.",
+      "alt": "The same overview in the dark theme, with a stash button on each Changes repo, beside a branch right-click menu.",
       "caption": "The same panel in dark theme",
       "theme": "dark"
     },
@@ -33,7 +33,7 @@
     },
     {
       "path": "media/screenshot-menus.png",
-      "alt": "A repo right-click menu with fetch, pull, push and stash, beside a branch right-click menu with merge, rebase and checkout.",
+      "alt": "A repo right-click menu with fetch, pull, push and stash, beside a branch right-click menu with switch, merge, rebase and checkout.",
       "caption": "Git actions on right-click"
     }
   ],
@@ -53,6 +53,23 @@
         "ui": "html",
         "whenHidden": "keep"
       }
+    ],
+    "commands": [
+      {
+        "id": "scm.syncParent",
+        "title": "Multi-Repo Git: Sync Parent Repository"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "parent",
+        "icon": "branch",
+        "tooltip": "Parent repository branch and sync",
+        "command": "scm.syncParent"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" }
     ]
   },
   "capabilities": [

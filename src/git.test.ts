@@ -178,6 +178,8 @@ test('lists remotes, tags, stashes and commit files', () => {
     git(root, ['stash', 'push', '-u', '-m', 'wip notes'])
     const detail = readRepo(root)
     assert.equal(detail.remoteUrl, 'https://example.test/demo.git')
+    git(root, ['remote', 'set-url', 'origin', 'ssh://alice:secret@example.test/demo.git'])
+    assert.equal(readRepo(root).remoteUrl, 'ssh://example.test/demo.git')
     assert.equal(detail.remotes.some((item) => item.name === 'origin/main'), true)
     assert.equal(detail.tags.some((item) => item.name === 'v1'), true)
     assert.equal(detail.stashes[0]?.name, 'stash@{0}')
