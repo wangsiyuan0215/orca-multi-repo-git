@@ -1,6 +1,6 @@
 // Trusted worker: resolve the focused local workspace, scan its git repos, and
 // run git only on paths that scan returned.
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
@@ -10,6 +10,8 @@ import {
   commitRepo,
   fetchRepo,
   scanRepos,
+  discardGroups,
+  FILES_LIMIT,
   GitError,
   GIT_OPS,
   pullRepo,
@@ -19,18 +21,19 @@ import {
   readCommitInfo,
   readCommits,
   readPatch,
-  readRepo,
+  readRepoAsync,
   discardFile,
   discardFiles,
   stageFile,
   stageFiles,
+  stageGroups,
   summarizeRepos,
   syncRepo,
   unstageFile,
   workspaceRelative
 } from './git'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
-import type { GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
+import type { FileGroup, GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
 
 type Workspace = { id: string; path: string }
 
@@ -56,13 +59,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     mutate(orca, repoPath(input), () => unstageFile(repoPath(input), filePath(input)))
   )
   orca.panels.handle('scm.stageAll', async (input) =>
-    mutate(orca, repoPath(input), () => stageFiles(repoPath(input), fileList(input)))
+    mutate(orca, repoPath(input), () => {
+      const groups = groupList(input)
+      if (groups) stageGroups(repoPath(input), groups)
+      else stageFiles(repoPath(input), fileList(input))
+    })
   )
   orca.panels.handle('scm.discard', async (input) =>
     mutate(orca, repoPath(input), () => discardFile(repoPath(input), filePath(input), groupOf(input)))
   )
   orca.panels.handle('scm.discardAll', async (input) =>
-    mutate(orca, repoPath(input), () => discardFiles(repoPath(input), discardList(input)))
+    mutate(orca, repoPath(input), () => {
+      const groups = groupList(input)
+      if (groups) discardGroups(repoPath(input), groups)
+      else discardFiles(repoPath(input), discardList(input))
+    })
   )
   orca.panels.handle('scm.commit', async (input) =>
     mutate(orca, repoPath(input), () => commitRepo(repoPath(input), messageOf(input)))
@@ -70,9 +81,15 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('scm.generate', async (input) => {
     const path = repoPath(input)
     const workspace = await requireLocalWorkspace(orca)
-    return withRepo(workspace, path, async () => ({ message: await generateCommitMessage(path) }))
+    await withRepo(workspace, path, () => null)
+    return { message: await generateCommitMessage(path) }
   })
-  orca.panels.handle('scm.generateStop', async (input) => ({ stopped: stopCommitMessage(repoPath(input)) }))
+  orca.panels.handle('scm.generateStop', async (input) => {
+    const path = repoPath(input)
+    const workspace = await requireLocalWorkspace(orca)
+    await withRepo(workspace, path, () => null)
+    return { stopped: stopCommitMessage(path) }
+  })
   orca.panels.handle('scm.pull', async (input) => mutate(orca, repoPath(input), () => pullRepo(repoPath(input))))
   orca.panels.handle('scm.fetch', async (input) => mutate(orca, repoPath(input), () => fetchRepo(repoPath(input))))
   orca.panels.handle('scm.push', async (input) =>
@@ -124,8 +141,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return withRepo(workspace, path, async () => {
       const rel = workspaceRelative(workspace.path, path, file)
       // shortcut: editor.openDiff is not in host API 1.10; open the native tab through the Orca CLI until it ships
-      if (group && readRepo(path).files.some((item) => item.path === file && item.group === group)) {
-        if (openNativeDiff(workspace.path, resolve(workspace.path, rel), group === 'staged')) return { opened: true as const }
+      if (group && (await readRepoAsync(path)).files.some((item) => item.path === file && item.group === group)) {
+        if (await openNativeDiff(workspace.path, resolve(workspace.path, rel), group === 'staged')) return { opened: true as const }
         if (!existsSync(resolve(path, file))) throw fail('action_failed', 'Could not open the diff.')
       }
       await orca.host.call('editor.open', { workspaceId: workspace.id, path: rel })
@@ -148,13 +165,26 @@ function readUi(): ScmUi {
   }
 }
 
-function viewRepo(path: string): ScmRepoDetail {
-  const detail = readRepo(path)
-  return { ...detail, files: detail.files.map(decorateFile) }
+async function viewRepo(path: string): Promise<ScmRepoDetail> {
+  const detail = await readRepoAsync(path)
+  const filesMore = Math.max(0, detail.files.length - FILES_LIMIT)
+  const files = filesMore ? detail.files.slice(0, FILES_LIMIT) : detail.files
+  const icons: NonNullable<ScmRepoDetail['icons']> = {}
+  const bySvg = new Map<string, string>()
+  const decorated = files.map((file) => {
+    const icon = resolveFileIcon(file.path)
+    let iconId = bySvg.get(icon.svg)
+    if (!iconId) {
+      iconId = String(bySvg.size)
+      bySvg.set(icon.svg, iconId)
+      icons[iconId] = icon
+    }
+    return { ...file, iconId }
+  })
+  return { ...detail, files: decorated, ...(filesMore ? { filesMore } : {}), icons }
 }
 
 function decorateFile(file: ScmFile): ScmFile {
-  // shortcut: each file carries its icon SVG; switch to a path->icon cache if a huge dirty tree exceeds the 1 MiB worker result
   return { ...file, icon: resolveFileIcon(file.path) }
 }
 
@@ -196,9 +226,9 @@ function knownRepos(workspacePath: string, fresh = false): string[] {
 
 async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
   const workspace = await requireLocalWorkspace(orca)
-  return withRepo(workspace, path, () => {
+  return withRepo(workspace, path, async () => {
     work()
-    const detail = viewRepo(path)
+    const detail = await viewRepo(path)
     orca.panels.post('scm.changed', { workspaceId: workspace.id })
     return detail
   })
@@ -246,6 +276,16 @@ function fileList(input: unknown): string[] {
   return files
 }
 
+function groupList(input: unknown): FileGroup[] | null {
+  const groups = input && typeof input === 'object' ? (input as { groups?: unknown }).groups : undefined
+  if (groups === undefined) return null
+  if (!Array.isArray(groups) || groups.length === 0) throw fail('invalid_params', 'Missing file group.')
+  return groups.map((group) => {
+    if (group === 'conflict' || group === 'staged' || group === 'changes' || group === 'untracked') return group
+    throw fail('invalid_params', 'Missing file group.')
+  })
+}
+
 function groupOf(input: unknown): 'conflict' | 'staged' | 'changes' | 'untracked' {
   const group = optionalGroup(input)
   if (!group) throw fail('invalid_params', 'Missing file group.')
@@ -259,17 +299,20 @@ function optionalGroup(input: unknown): 'conflict' | 'staged' | 'changes' | 'unt
   throw fail('invalid_params', 'Missing file group.')
 }
 
-function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): boolean {
+function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): Promise<boolean> {
   const args = ['file', 'diff', absFile, '--worktree', 'path:' + workspacePath, '--focus', '--json']
   if (staged) args.splice(3, 0, '--staged')
-  const result = spawnSync(orcaCli(), args, { encoding: 'utf8', timeout: 15_000 })
-  if (result.status !== 0) return false
-  try {
-    const parsed = JSON.parse(result.stdout) as { ok?: boolean; result?: { opened?: boolean } }
-    return parsed.ok === true && parsed.result?.opened === true
-  } catch {
-    return false
-  }
+  return new Promise((resolveDiff) => {
+    execFile(orcaCli(), args, { encoding: 'utf8', timeout: 15_000 }, (error, stdout) => {
+      if (error) return resolveDiff(false)
+      try {
+        const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { opened?: boolean } }
+        resolveDiff(parsed.ok === true && parsed.result?.opened === true)
+      } catch {
+        resolveDiff(false)
+      }
+    })
+  })
 }
 
 function orcaCli(): string {
@@ -373,7 +416,7 @@ async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
 }
 
 function writeClipboard(text: string): void {
-  const ok = (bin: string, args: string[], input: string | Buffer) => spawnSync(bin, args, { input }).status === 0
+  const ok = (bin: string, args: string[], input: string | Buffer) => spawnSync(bin, args, { input, timeout: 5_000 }).status === 0
   const copied =
     process.platform === 'darwin'
       ? ok('pbcopy', [], text)

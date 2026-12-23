@@ -61,7 +61,8 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
 
     const detail = await worker.request('scm.repo', { path: root })
     assert.equal(detail.files[0]?.group, 'untracked')
-    assert.equal(typeof detail.files[0]?.icon?.svg, 'string')
+    assert.equal(Object.hasOwn(detail, 'filesMore'), false)
+    assert.equal(typeof detail.icons?.[detail.files[0]?.iconId ?? '']?.svg, 'string')
     assert.equal(Array.isArray(detail.remotes), true)
     assert.equal(Array.isArray(detail.tags), true)
     assert.equal(Array.isArray(detail.stashes), true)
@@ -71,7 +72,7 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     const files = await worker.request('scm.commitFiles', { path: root, hash: commits[0]?.hash ?? '' })
     assert.equal(files.some((file) => file.path === 'README.md'), true)
 
-    await worker.request('scm.stageAll', { path: root, files: ['notes.txt'] })
+    await worker.request('scm.stageAll', { path: root, groups: ['untracked'] })
     const staged = await worker.request('scm.repo', { path: root })
     assert.equal(staged.files[0]?.group, 'staged')
     await worker.request('scm.discard', { path: root, file: 'notes.txt', group: 'staged' })
@@ -207,6 +208,35 @@ test('copies text onto the clipboard', async () => {
   } finally {
     spawnSync('pbcopy', [], { input: previous })
     await worker.deactivate()
+  }
+})
+
+test('caps a huge change list and still stages every untracked file', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-cap-'))
+  try {
+    initRepo(root)
+    for (let i = 0; i < 2001; i++) writeFileSync(join(root, `u${i}.txt`), 'x\n')
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': {
+          workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }],
+          truncated: false
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    const detail = await worker.request('scm.repo', { path: root })
+    assert.equal(detail.files.length, 2000)
+    assert.equal(detail.filesMore, 1)
+    assert.equal(Object.keys(detail.icons ?? {}).length < 8, true)
+    assert.equal(JSON.stringify(detail).length < 1024 * 1024, true)
+    await worker.request('scm.stageAll', { path: root, groups: ['untracked'] })
+    const listed = spawnSync('git', ['diff', '--cached', '--name-only'], { cwd: root, encoding: 'utf8' }).stdout.trim().split('\n')
+    assert.equal(listed.filter(Boolean).length, 2001)
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

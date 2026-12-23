@@ -10,6 +10,7 @@ export type ScmFile = {
   group: FileGroup
   label: string
   icon?: ScmIcon
+  iconId?: string
 }
 
 export type ScmRepoSummary = {
@@ -90,6 +91,8 @@ export type ScmRepoDetail = {
   refsToken: string
   operation: ScmOperation | null
   files: ScmFile[]
+  filesMore?: number
+  icons?: Record<string, ScmIcon>
   branches: ScmBranch[]
   remotes: ScmRef[]
   tags: ScmRef[]
@@ -142,9 +145,9 @@ declare module 'orca' {
     'scm.repo': { input: { path: string }; output: ScmRepoDetail }
     'scm.stage': { input: { path: string; file: string }; output: ScmRepoDetail }
     'scm.unstage': { input: { path: string; file: string }; output: ScmRepoDetail }
-    'scm.stageAll': { input: { path: string; files: string[] }; output: ScmRepoDetail }
+    'scm.stageAll': { input: { path: string; files?: string[]; groups?: FileGroup[] }; output: ScmRepoDetail }
     'scm.discard': { input: { path: string; file: string; group: FileGroup }; output: ScmRepoDetail }
-    'scm.discardAll': { input: { path: string; files: { path: string; group: FileGroup }[] }; output: ScmRepoDetail }
+    'scm.discardAll': { input: { path: string; files?: { path: string; group: FileGroup }[]; groups?: FileGroup[] }; output: ScmRepoDetail }
     'scm.commit': { input: { path: string; message: string }; output: ScmRepoDetail }
     'scm.generate': { input: { path: string }; output: { message: string } }
     'scm.generateStop': { input: { path: string }; output: { stopped: boolean } }

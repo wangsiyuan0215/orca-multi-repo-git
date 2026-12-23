@@ -16,6 +16,7 @@ const ZH = {
   'No Git repositories in this workspace.': '此工作区中没有 Git 仓库。',
   'Some repositories were skipped because the workspace scan hit its limit.': '工作区扫描达到上限，部分仓库未显示。',
   'No changes': '没有更改',
+  '{0} more files': '还有 {0} 个文件',
   'No remote branches': '没有远程分支',
   'No tags': '没有标签',
   'No stashes': '没有储藏',
@@ -146,13 +147,20 @@ const ZH = {
   'Nothing to discard.': '没有可放弃的内容。',
   'Cannot change a nested repository from the parent repo.': '不能从父仓库改动嵌套仓库。',
   'File is outside the repository.': '文件不在该仓库内。',
+  'File is outside the workspace.': '文件不在该工作区内。',
+  'Unknown repository.': '未知仓库。',
+  'Resolve conflicts before committing.': '请先解决冲突再提交。',
+  'Resolve conflicts before syncing.': '请先解决冲突再同步。',
+  'Finish the current git operation before syncing.': '请先完成当前的 Git 操作再同步。',
+  'Cannot sync a detached HEAD.': '无法在分离的 HEAD 上同步。',
   'Could not open the diff.': '无法打开差异。'
 }
 const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
 const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
 
 function t(key, ...args) {
-  return (DICT[key] || key).replace(/\{(\d+)\}/g, (_, index) => args[index] ?? '')
+  const text = DICT[key] || key
+  return args.length ? text.replace(/\{(\d+)\}/g, (_, index) => args[index] ?? '') : text
 }
 
 const GROUPS = [
@@ -176,6 +184,7 @@ const state = {
   files: {},
   repoErrors: {},
   refTokens: {},
+  commitRefs: {},
   ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, sortBy: 'path', hidden: {} },
   messages: {},
   generating: {},
@@ -252,11 +261,19 @@ function refresh(force) {
   return refreshPromise
 }
 
+let uiChromeAt = 0
+
 async function doRefresh(force, token) {
   setBusy(true, force)
   try {
-    if (!state.uiChrome) state.uiChrome = await orca.plugin.request('scm.ui')
-    if (token !== refreshSeq) return
+    if (!state.uiChrome || force || Date.now() - uiChromeAt > 2000) {
+      const uiChrome = await orca.plugin.request('scm.ui')
+      if (token !== refreshSeq) return
+      const chromeChanged = JSON.stringify(uiChrome) !== JSON.stringify(state.uiChrome)
+      state.uiChrome = uiChrome
+      uiChromeAt = Date.now()
+      if (chromeChanged) state.details = {}
+    }
     const snapshot = await orca.plugin.request('scm.snapshot')
     if (token !== refreshSeq) return
     const workspaceChanged = state.snapshot?.workspaceId !== snapshot.workspaceId
@@ -269,6 +286,7 @@ async function doRefresh(force, token) {
       state.files = {}
       state.repoErrors = {}
       state.refTokens = {}
+      state.commitRefs = {}
       cardCache = {}
     }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
@@ -338,6 +356,7 @@ function trackRepoTokens(snapshot) {
     const previous = state.refTokens[repo.path]
     if (previous !== undefined && previous !== repo.refsToken) {
       for (const key of Object.keys(state.commits)) if (key.startsWith(repo.path + '|')) delete state.commits[key]
+      for (const key of Object.keys(state.commitRefs)) if (key.startsWith(repo.path + '|')) delete state.commitRefs[key]
       for (const key of Object.keys(state.files)) if (key.startsWith(repo.path + '|')) delete state.files[key]
       for (const key of Object.keys(cardCache)) if (key.startsWith(repo.path + '|')) delete cardCache[key]
     }
@@ -425,8 +444,7 @@ async function loadRepo(path, token = refreshSeq) {
 }
 
 async function loadCommits(key, more, token = refreshSeq) {
-  const path = key.slice(0, key.indexOf('|'))
-  const rest = key.slice(key.indexOf('|') + 1)
+  const [path, rest] = splitKey(key)
   const ref = rest.includes('|') ? rest.slice(rest.indexOf('|') + 1) : rest
   const loaded = state.commits[key]
   if (more) {
@@ -435,14 +453,17 @@ async function loadCommits(key, more, token = refreshSeq) {
     state.commits[key] = { commits: [...loaded.commits, ...page.commits], more: page.more }
     return
   }
+  const refsToken = state.snapshot?.repos.find((repo) => repo.path === path)?.refsToken
+  if (loaded && refsToken && state.commitRefs[key] === refsToken) return
   const first = await orca.plugin.request('scm.commits', { path, ref })
   if (token !== refreshSeq) return
+  if (refsToken) state.commitRefs[key] = refsToken
   if (loaded && loaded.commits[0]?.hash === first.commits[0]?.hash) return
   state.commits[key] = first
 }
 
 async function loadCommitFiles(key, token = refreshSeq) {
-  const path = key.slice(0, key.indexOf('|'))
+  const path = splitKey(key)[0]
   const hash = key.slice(key.lastIndexOf('|') + 1)
   const files = await orca.plugin.request('scm.commitFiles', { path, hash })
   if (token === refreshSeq) state.files[key] = files
@@ -465,13 +486,18 @@ function migrateOpen(open) {
 }
 
 function splitKey(key) {
+  const repos = state.snapshot?.repos || []
+  let path = ''
+  for (const repo of repos) {
+    if ((key === repo.path || key.startsWith(repo.path + '|')) && repo.path.length > path.length) path = repo.path
+  }
+  if (path) return [path, key === path ? '' : key.slice(path.length + 1)]
   const cut = key.indexOf('|')
   return cut < 0 ? [key, ''] : [key.slice(0, cut), key.slice(cut + 1)]
 }
 
 async function run(path, name, input, timeoutMs) {
   const token = ++refreshSeq
-  refreshQueued = false
   setBusy(true, true)
   render(true)
   let ok = false
@@ -487,13 +513,29 @@ async function run(path, name, input, timeoutMs) {
     state.error = ''
     ok = true
   } catch (error) {
-    if (token === refreshSeq) state.error = error.message || String(error)
+    if (token === refreshSeq) {
+      state.error = error.message || String(error)
+      try {
+        const snapshot = await orca.plugin.request('scm.snapshot')
+        if (token === refreshSeq) {
+          state.snapshot = snapshot
+          trackRepoTokens(snapshot)
+          await loadRepo(path, token)
+        }
+      } catch {
+        // Keep the mutation error; the next poll will refresh.
+      }
+      if (token === refreshSeq) state.error = error.message || String(error)
+    }
   } finally {
     if (token === refreshSeq) {
-      refreshQueued = false
       setBusy(false)
       render(true)
-      if (ok) void refresh(false)
+      if (refreshQueued || ok) {
+        const force = refreshQueued
+        refreshQueued = false
+        void refresh(force)
+      }
     }
   }
 }
@@ -604,7 +646,8 @@ function pane(key, title, snapshot, body) {
       }),
       spinBtn(t('Refresh'), () => refresh(true))
     )
-    if (snapshot.repos.length === 1) actions.append(moreBtn(snapshot.repos[0]))
+    const only = shownRepos(snapshot)
+    if (only.length === 1) actions.append(moreBtn(only[0]))
     const viewBtn = iconBtn(chrome('ellipsis'), t('View & Sort'), () => openMenu(viewBtn, viewSortMenu(snapshot)))
     viewBtn.setAttribute('aria-haspopup', 'menu')
     actions.append(viewBtn)
@@ -714,7 +757,7 @@ function renderChanges(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
   const repos = shownRepos(snapshot)
-  const single = snapshot.repos.length === 1
+  const single = repos.length === 1
   for (const repo of repos) box.append(changeRepo(repo, single))
   return box
 }
@@ -751,6 +794,7 @@ function changeRepo(repo, single) {
       if (open) group.append(enter(fileList(repo, block.files, 0, true), key))
       body.append(group)
     }
+    if (detail.filesMore) body.append(empty(t('{0} more files', detail.filesMore)))
   }
   wrap.append(body)
   return wrap
@@ -816,6 +860,8 @@ function repoHead(repo, open, kind) {
   toggleBtn.addEventListener('click', () => toggle(kind, repo.path))
   head.append(toggleBtn)
   if (kind === 'c') {
+    const cluster = document.createElement('div')
+    cluster.className = 'repo-sync'
     const branch = document.createElement('button')
     branch.type = 'button'
     branch.className = 'repo-branch'
@@ -823,7 +869,6 @@ function repoHead(repo, open, kind) {
     const branchName = document.createElement('span')
     branchName.textContent = repo.branch + (repo.dirty ? '*' : '')
     branch.append(branchName)
-    if (repo.ahead || repo.behind) branch.append(syncCounts(repo))
     branch.setAttribute('aria-haspopup', 'listbox')
     branch.setAttribute('aria-label', t('Checkout to…'))
     bindTip(branch, t('Checkout to…'))
@@ -832,19 +877,17 @@ function repoHead(repo, open, kind) {
       if (!picker.hidden && pickerRepo?.path === repo.path) closePicker()
       else void openBranchPicker(repo, branch)
     })
-    head.append(branch)
+    cluster.append(branch)
+    if (repo.ahead || repo.behind) cluster.append(syncBlocked(repo) ? syncCounts(repo) : syncCountBtn(repo))
+    head.append(cluster)
   }
   const actions = document.createElement('div')
   actions.className = 'head-actions'
   const primary = primaryKey(repo)
   if (kind === 'c') {
     const syncBtn = iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
-    const pullBtn = iconBtn(chrome('download'), t('Pull {0}', repo.name), () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
-    const commitBtn = iconBtn(chrome('check'), t('Commit {0}', repo.name), () => commit(repo))
     if (primary === 'sync') syncBtn.classList.add('primary')
-    else if (primary === 'pull') pullBtn.classList.add('primary')
-    else if (primary === 'commit') commitBtn.classList.add('primary')
-    actions.append(syncBtn, pullBtn, commitBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
+    actions.append(syncBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
   } else {
     const behind = repo.behind > 0
     if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
@@ -873,7 +916,7 @@ function repoHead(repo, open, kind) {
 function primaryKey(repo) {
   if (repo.error || state.repoErrors[repo.path]) return ''
   const detail = state.details[repo.path]
-  if (detail?.operation || detail?.files?.some((file) => file.group === 'conflict')) return repo.dirty ? 'commit' : ''
+  if (commitBlocked(repo)) return ''
   if (repo.dirty) return 'commit'
   if (repo.behind && repo.ahead) return 'sync'
   if (repo.behind) return 'pull'
@@ -898,7 +941,7 @@ function commitBox(repo) {
   message.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
-      void commit(repo)
+      if (!commitBlocked(repo)) void commit(repo)
     }
   })
   box.append(message)
@@ -928,12 +971,12 @@ function commitBox(repo) {
     action.addEventListener('click', () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
   } else if (primary === 'push' || primary === 'publish') {
     action.insertAdjacentHTML('beforeend', chrome('arrow-up'))
-    action.append(t(primary === 'publish' ? 'Publish Branch' : 'Push Changes') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
+    action.append(t(primary === 'publish' ? 'Publish Branch' : 'Push Changes'))
     action.addEventListener('click', () => run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000))
   } else {
     action.insertAdjacentHTML('beforeend', chrome('check'))
     action.append(t('Commit'))
-    action.disabled = !repo.dirty
+    action.disabled = !repo.dirty || commitBlocked(repo)
     action.addEventListener('click', () => commit(repo))
   }
   box.append(action)
@@ -953,6 +996,12 @@ const OPERATION_INFO = {
   am: { label: 'Apply patch in progress', continueOp: 'continueAm', abortOp: 'abortAm', abortLabel: 'Abort apply?' }
 }
 
+function operationInfo(repo, item) {
+  if (item.kind !== 'local' || !item.current) return null
+  const detail = state.details[repo.path]
+  return detail?.operation ? OPERATION_INFO[detail.operation] || null : null
+}
+
 function operationBanner(repo, detail) {
   const info = OPERATION_INFO[detail.operation]
   if (!info) return null
@@ -962,28 +1011,25 @@ function operationBanner(repo, detail) {
   label.className = 'grow'
   const conflicts = detail.files.filter((file) => file.group === 'conflict').length
   label.textContent = t(info.label) + (conflicts ? ' · ' + t('{0} conflicts', conflicts) : '')
-  box.append(label)
+  box.append(label, operationButtons(repo, info, 'head-actions op-actions'))
+  return box
+}
+
+function operationButtons(repo, info, className = 'row-actions op-actions') {
   const actions = document.createElement('div')
-  actions.className = 'head-actions'
+  actions.className = className
   if (info.continueOp) {
-    const cont = document.createElement('button')
-    cont.type = 'button'
-    cont.className = 'banner-btn primary'
-    cont.textContent = t('Continue')
-    cont.addEventListener('click', () => run(repo.path, 'scm.op', { path: repo.path, op: info.continueOp }, 120000))
+    const cont = iconBtn(chrome('play'), t('Continue'), () => run(repo.path, 'scm.op', { path: repo.path, op: info.continueOp }, 120000))
+    cont.classList.add('continue')
     actions.append(cont)
   }
-  const abort = document.createElement('button')
-  abort.type = 'button'
-  abort.className = 'banner-btn'
-  abort.textContent = t('Abort')
-  abort.addEventListener('click', async () => {
+  const abort = iconBtn(chrome('ban'), t('Abort'), async () => {
     if (!(await askConfirm(t(info.abortLabel), t('Confirm')))) return
     await run(repo.path, 'scm.op', { path: repo.path, op: info.abortOp }, 120000)
   })
+  abort.classList.add('abort')
   actions.append(abort)
-  box.append(actions)
-  return box
+  return actions
 }
 
 function groupHead(repo, block, open) {
@@ -1069,7 +1115,8 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   open.type = 'button'
   open.className = 'grow'
   const parts = splitPath(file.path)
-  const icon = iconSpan('file-icon' + (file.icon?.lucide ? ' lucide' : ''), file.icon?.svg || state.uiChrome?.file?.svg || chrome('file'))
+  const mapped = file.icon || (file.iconId ? state.details[repo.path]?.icons?.[file.iconId] : null)
+  const icon = iconSpan('file-icon' + (mapped?.lucide ? ' lucide' : ''), mapped?.svg || state.uiChrome?.file?.svg || chrome('file'))
   const name = document.createElement('span')
   name.className = 'name'
   name.textContent = parts.name
@@ -1106,9 +1153,8 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
 function renderBranches(snapshot) {
   const box = document.createElement('div')
   box.className = 'pane-tree'
-  const hidden = state.ui.hidden || {}
-  const repos = snapshot.repos.filter((repo) => !hidden[repo.path])
-  const single = snapshot.repos.length === 1
+  const repos = shownRepos(snapshot)
+  const single = repos.length === 1
   for (const repo of repos) box.append(branchRepo(repo, single))
   return box
 }
@@ -1200,10 +1246,12 @@ function refRow(repo, item) {
   const key = refKey(repo, item)
   const open = isOpen('r', key)
   const row = document.createElement('div')
+  const info = operationInfo(repo, item)
   row.className =
     'ref' +
     (item.current ? ' current' : '') +
     (item.upstream ? ' tracked' : '') +
+    (info ? ' operating' : '') +
     syncState(item)
   row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
   selectable(row, 'r:' + key)
@@ -1218,15 +1266,30 @@ function refRow(repo, item) {
   name.className = 'name'
   name.textContent = item.kind === 'stash' ? item.subject || item.name : item.name + (item.current && repo.dirty ? '*' : '')
   toggleBtn.append(name)
-  if (item.ahead || item.behind) toggleBtn.append(syncCounts(item))
-  const meta = item.upstream ? '⇄ ' + item.upstream : item.kind === 'stash' ? item.name : ''
+  if (info) {
+    const detail = state.details[repo.path]
+    const conflicts = detail?.files.filter((file) => file.group === 'conflict').length || 0
+    const status = document.createElement('span')
+    status.className = 'op-status'
+    status.textContent = '!'
+    if (conflicts) {
+      const count = document.createElement('span')
+      count.className = 'op-count'
+      count.textContent = ' ' + conflicts
+      status.append(count)
+    }
+    bindTip(status, t(info.label) + (conflicts ? ' · ' + t('{0} conflicts', conflicts) : ''))
+    toggleBtn.append(status)
+  }
+  if (!info && (item.ahead || item.behind)) toggleBtn.append(syncCounts(item))
+  const meta = info ? '' : item.upstream ? '⇄ ' + item.upstream : item.kind === 'stash' ? item.name : ''
   if (meta) {
     const dir = document.createElement('span')
     dir.className = 'dir'
     dir.textContent = meta
     toggleBtn.append(dir)
   }
-  if (item.committedAt) {
+  if (!info && item.committedAt) {
     const when = document.createElement('span')
     when.className = 'when'
     when.textContent = '• ' + ago(item.committedAt)
@@ -1234,25 +1297,28 @@ function refRow(repo, item) {
   }
   toggleBtn.addEventListener('click', () => toggle('r', key))
   row.append(toggleBtn)
-  const actions = document.createElement('div')
-  actions.className = 'row-actions'
-  if (item.kind !== 'stash') {
-    const canCheckout = !(item.kind === 'local' && item.current)
-    if (canCheckout) {
+  if (info) row.append(operationButtons(repo, info))
+  else {
+    const actions = document.createElement('div')
+    actions.className = 'row-actions'
+    if (item.kind !== 'stash') {
+      const canCheckout = !(item.kind === 'local' && item.current)
+      if (canCheckout) {
+        actions.append(
+          iconBtn(chrome('forward'), t('Checkout {0}', item.name), () =>
+            run(repo.path, 'scm.checkout', { path: repo.path, branch: item.name, kind: item.kind })
+          )
+        )
+      }
+      const action = refSyncAction(item)
       actions.append(
-        iconBtn(chrome('forward'), t('Checkout {0}', item.name), () =>
-          run(repo.path, 'scm.checkout', { path: repo.path, branch: item.name, kind: item.kind })
+        iconBtn(chrome(action.icon), t(action.label, item.name), () =>
+          run(repo.path, action.request, action.input(repo.path, item.name), 120000)
         )
       )
     }
-    const action = refSyncAction(item)
-    actions.append(
-      iconBtn(chrome(action.icon), t(action.label, item.name), () =>
-        run(repo.path, action.request, action.input(repo.path, item.name), 120000)
-      )
-    )
+    row.append(actions)
   }
-  row.append(actions)
   return row
 }
 
@@ -1266,6 +1332,9 @@ function selectable(row, key) {
 }
 
 function refSyncAction(item) {
+  if (item.kind === 'local' && item.current && item.behind && item.ahead) {
+    return { icon: 'refresh-cw', label: 'Sync {0}', request: 'scm.sync', input: (path) => ({ path }) }
+  }
   if (item.kind === 'local' && item.current && item.behind) {
     return { icon: 'arrow-down-to-line', label: 'Pull {0}', request: 'scm.pull', input: (path) => ({ path }) }
   }
@@ -1320,8 +1389,16 @@ function commitBlock(repo, item, commit) {
   return wrap
 }
 
+function actionGroups(repo, files) {
+  const groups = [...new Set(files.map((file) => file.group))]
+  if (state.details[repo.path]?.filesMore && (groups.includes('changes') || groups.includes('untracked') || groups.length === 0)) {
+    return ['changes', 'untracked']
+  }
+  return groups
+}
+
 async function stageAll(repo, files) {
-  await run(repo.path, 'scm.stageAll', { path: repo.path, files: files.map((file) => file.path) })
+  await run(repo.path, 'scm.stageAll', { path: repo.path, groups: actionGroups(repo, files) })
 }
 
 async function discardFile(repo, file) {
@@ -1343,13 +1420,16 @@ async function discardAll(repo, files) {
       ? 'Delete all untracked files? This cannot be undone.'
       : 'Discard all changes? This cannot be undone.'
   if (!(await askConfirm(t(message), t(untracked && !changed ? 'Delete File' : 'Discard Changes')))) return
-  await run(repo.path, 'scm.discardAll', {
-    path: repo.path,
-    files: files.map((file) => ({ path: file.path, group: file.group }))
-  })
+  await run(repo.path, 'scm.discardAll', { path: repo.path, groups: actionGroups(repo, files) })
+}
+
+function commitBlocked(repo) {
+  const detail = state.details[repo.path]
+  return !!(detail?.operation || detail?.files?.some((file) => file.group === 'conflict'))
 }
 
 async function commit(repo) {
+  if (commitBlocked(repo)) return
   await run(repo.path, 'scm.commit', { path: repo.path, message: state.messages[repo.path] || '' })
   if (!state.error) state.messages[repo.path] = ''
 }
@@ -1569,6 +1649,7 @@ function askOp(repo, op, label, value, extra, optional) {
 function repoMenu(repo) {
   const detail = state.details[repo.path]
   const unstaged = (detail?.files || []).filter((file) => file.group === 'changes' || file.group === 'untracked')
+  const canStage = unstaged.length > 0 || Boolean(detail?.filesMore)
   const remote = (request, extra) => () => run(repo.path, request, { path: repo.path, ...extra }, 120000)
   return [
     { label: t('Fetch'), action: remote('scm.fetch') },
@@ -1579,8 +1660,8 @@ function repoMenu(repo) {
     { label: t('Checkout to…'), submenu: () => checkoutMenu(repo) },
     '-',
     { label: t('Commit'), disabled: !repo.dirty, action: () => commit(repo) },
-    { label: t('Stage All Changes'), disabled: !unstaged.length, action: () => stageAll(repo, unstaged) },
-    { label: t('Discard All Changes'), disabled: !unstaged.length, action: () => discardAll(repo, unstaged) },
+    { label: t('Stage All Changes'), disabled: !canStage, action: () => stageAll(repo, unstaged) },
+    { label: t('Discard All Changes'), disabled: !canStage, action: () => discardAll(repo, unstaged) },
     '-',
     { label: t('Stash All Changes…'), disabled: !repo.dirty, action: askOp(repo, 'stash', t('Stash message (optional)'), '', {}, true) },
     { label: t('Apply / Pop a Stash…'), submenu: () => stashMenu(repo) },
@@ -2151,8 +2232,52 @@ function splitPath(path) {
 function syncCounts(item) {
   const box = document.createElement('span')
   box.className = 'sync-count'
-  box.textContent = item.behind + '↓ ' + item.ahead + '↑'
+  if (item.behind) {
+    const down = document.createElement('span')
+    down.className = 'behind'
+    down.textContent = item.behind + '↓'
+    box.append(down)
+  }
+  if (item.ahead) {
+    const up = document.createElement('span')
+    up.className = 'ahead'
+    up.textContent = item.ahead + '↑'
+    box.append(up)
+  }
   return box
+}
+
+function syncBlocked(repo) {
+  const detail = state.details[repo.path]
+  return Boolean(repo.error || state.repoErrors[repo.path] || detail?.operation || detail?.files?.some((file) => file.group === 'conflict'))
+}
+
+function syncCountBtn(repo) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'sync-count'
+  if (repo.behind) {
+    const down = document.createElement('span')
+    down.className = 'behind'
+    down.textContent = repo.behind + '↓'
+    button.append(down)
+  }
+  if (repo.ahead) {
+    const up = document.createElement('span')
+    up.className = 'ahead'
+    up.textContent = repo.ahead + '↑'
+    button.append(up)
+  }
+  const both = repo.behind && repo.ahead
+  const tip = both ? t('Sync {0}', repo.name) : repo.behind ? t('Pull {0}', repo.name) : t('Push {0}', repo.name)
+  bindTip(button, tip)
+  button.addEventListener('click', (event) => {
+    event.stopPropagation()
+    if (both) void run(repo.path, 'scm.sync', { path: repo.path }, 120000)
+    else if (repo.behind) void run(repo.path, 'scm.pull', { path: repo.path }, 120000)
+    else void run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+  })
+  return button
 }
 
 function syncState(item) {
