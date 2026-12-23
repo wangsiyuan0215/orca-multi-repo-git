@@ -148,7 +148,7 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 3. **Tooling-only changes get no version bump and no release.**
 4. If the pitch changes, update `orca-plugin.json` `description` and `README.md` together.
 5. Bump `orca-plugin.json` `version` and write the CHANGELOG section in the same release commit.
-6. **Tag only a green commit.** The `test` workflow (tests on all three OS + 100% coverage gate) must have succeeded on the exact release commit: `gh run list --workflow test.yml --commit "$(git rev-parse HEAD)"` shows `success`. If it failed or is still running, do not tag or create the GitHub Release.
+6. **Tag only a green commit.** Branch pushes test Ubuntu + Windows only; pushes to `main` (and tags, manual runs) add macOS and the 100% coverage gate. That full `test` run must have succeeded on the exact release commit on `main`: `gh run list --workflow test.yml --commit "$(git rev-parse HEAD)"` shows `success`. If it failed or is still running, do not tag or create the GitHub Release.
 7. **Before any real publish, the user must confirm the CHANGELOG content.** Show the proposed section and wait for explicit approval. Local `dev reload` is not a publish.
 
 ## Pending decisions / open questions
