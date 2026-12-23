@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0 — 2026-12-23
+
+### Features
+
+- Right-click a file in Changes for a menu: Open Changes, Open File, Discard / Delete, Stage / Unstage, Stash Changes…, Add to .gitignore, Reveal in Finder / File Explorer (Open Containing Folder on Linux), Copy Changes (Patch) and Copy Relative Path. The right-clicked file is highlighted until you click elsewhere.
+- A thin gradient progress line at the top of the panel, in the theme's colour, shows while a git action or a refresh is running.
+- Each repo's refresh button now refreshes only that repo. Refreshing everything spins all the refresh buttons, and Sync no longer shares its spinner with refresh.
+
+### Improvements
+
+- Branches with updates to pull are light orange instead of red, so they no longer look like an error. Deleted upstreams stay red.
+- Moving the pointer back into the panel refreshes all repos.
+- Files in Changes are indented slightly more.
+
 ## 1.6.0 — 2026-12-23
 
 ### Features
