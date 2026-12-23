@@ -1,7 +1,8 @@
 // Trusted worker: resolve the focused local workspace, scan its git repos, and
 // run git only on paths that scan returned.
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { generateCommitMessage, stopCommitMessage } from './commit-ai'
 import {
@@ -119,8 +120,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = await requireLocalWorkspace(orca)
     const path = repoPath(input)
     const file = filePath(input)
+    const group = optionalGroup(input)
     return withRepo(workspace, path, async () => {
       const rel = workspaceRelative(workspace.path, path, file)
+      // shortcut: editor.openDiff is not in host API 1.10; open the native tab through the Orca CLI until it ships
+      if (group && readRepo(path).files.some((item) => item.path === file && item.group === group)) {
+        if (openNativeDiff(workspace.path, resolve(workspace.path, rel), group === 'staged')) return { opened: true as const }
+        if (!existsSync(resolve(path, file))) throw fail('action_failed', 'Could not open the diff.')
+      }
       await orca.host.call('editor.open', { workspaceId: workspace.id, path: rel })
       return { opened: true as const }
     })
@@ -240,9 +247,46 @@ function fileList(input: unknown): string[] {
 }
 
 function groupOf(input: unknown): 'conflict' | 'staged' | 'changes' | 'untracked' {
+  const group = optionalGroup(input)
+  if (!group) throw fail('invalid_params', 'Missing file group.')
+  return group
+}
+
+function optionalGroup(input: unknown): 'conflict' | 'staged' | 'changes' | 'untracked' | undefined {
   const group = field(input, 'group')
+  if (group === undefined) return undefined
   if (group === 'conflict' || group === 'staged' || group === 'changes' || group === 'untracked') return group
   throw fail('invalid_params', 'Missing file group.')
+}
+
+function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): boolean {
+  const args = ['file', 'diff', absFile, '--worktree', 'path:' + workspacePath, '--focus', '--json']
+  if (staged) args.splice(3, 0, '--staged')
+  const result = spawnSync(orcaCli(), args, { encoding: 'utf8', timeout: 15_000 })
+  if (result.status !== 0) return false
+  try {
+    const parsed = JSON.parse(result.stdout) as { ok?: boolean; result?: { opened?: boolean } }
+    return parsed.ok === true && parsed.result?.opened === true
+  } catch {
+    return false
+  }
+}
+
+function orcaCli(): string {
+  const configured = process.env.ORCA_CLI_COMMAND?.trim()
+  if (configured && existsSync(configured)) return configured
+  const bin = process.platform === 'win32' ? 'orca.exe' : 'orca'
+  let dir = dirname(process.execPath)
+  for (let i = 0; i < 8; i++) {
+    for (const rel of [join('Resources', 'bin', bin), join('resources', 'bin', bin), join('bin', bin)]) {
+      const candidate = join(dir, rel)
+      if (existsSync(candidate)) return candidate
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return process.platform === 'linux' ? 'orca-ide' : bin
 }
 
 function discardList(input: unknown): { path: string; group: 'conflict' | 'staged' | 'changes' | 'untracked' }[] {

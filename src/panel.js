@@ -145,7 +145,8 @@ const ZH = {
   'Nothing to stage.': '没有可暂存的内容。',
   'Nothing to discard.': '没有可放弃的内容。',
   'Cannot change a nested repository from the parent repo.': '不能从父仓库改动嵌套仓库。',
-  'File is outside the repository.': '文件不在该仓库内。'
+  'File is outside the repository.': '文件不在该仓库内。',
+  'Could not open the diff.': '无法打开差异。'
 }
 const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
 const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
@@ -1080,7 +1081,7 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
     open.append(dir)
   }
   open.title = file.path
-  open.addEventListener('click', () => openFile(repo, file.path))
+  open.addEventListener('click', () => openFile(repo, file.path, actions ? file.group : undefined))
   const status = document.createElement('span')
   status.className = 'status ' + file.label
   status.textContent = file.label
@@ -1369,9 +1370,9 @@ async function generate(repo) {
   }
 }
 
-async function openFile(repo, file) {
+async function openFile(repo, file, group) {
   try {
-    await orca.plugin.request('scm.open', { path: repo.path, file })
+    await orca.plugin.request('scm.open', group ? { path: repo.path, file, group } : { path: repo.path, file })
   } catch (error) {
     state.error = error.message || String(error)
     render(true)

@@ -19,7 +19,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar.
 ## Features
 
 - **All repos, one panel.** Parent repo, nested child repos and submodules are discovered automatically; new repos appear within 30 seconds.
-- **Changes like Cursor / VS Code.** Staged and unstaged files per repo, tree or list view, stage / unstage / discard, click a file to open it.
+- **Changes like Cursor / VS Code.** Staged and unstaged files per repo, tree or list view, stage / unstage / discard, click a changed file to open its diff in the editor.
 - **Commit from anywhere.** Commit box per repo with `⌘↵`, plus Sync, Pull, Fetch, Push and Refresh buttons on each repo header.
 - **AI commit messages.** Uses the agent, model and arguments you configured in Orca's Source Control AI settings. Click again to stop.
 - **Repositories pane.** Local branches, remotes, stashes and tags per repo, with ahead/behind counts and upstream tracking.
@@ -51,7 +51,7 @@ Destructive actions (discard, reset, delete branch or tag, drop stash, force pus
 ## Limits
 
 - Local workspaces only; SSH and WSL workspaces are not supported yet.
-- Diff views stay in Orca's built-in Source Control; clicking a file opens the source file.
+- Clicking a file in Changes opens Orca's diff tab. Commit and stash files still open the source file. If the file has no remaining change, or the diff cannot be opened, the source file opens instead.
 - The panel polls every 4 seconds while focused, and less often when it is in the background or a refresh is slow (Orca has no Git status event). Workspace scan looks at most 3 folders deep and 64 repos.
 
 ## Develop

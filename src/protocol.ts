@@ -158,7 +158,7 @@ declare module 'orca' {
     'scm.commitFiles': { input: { path: string; hash: string }; output: ScmFile[] }
     'scm.commitInfo': { input: { path: string; hash: string }; output: ScmCommitInfo }
     'scm.patch': { input: { path: string; hash: string }; output: { patch: string } }
-    'scm.open': { input: { path: string; file: string }; output: { opened: true } }
+    'scm.open': { input: { path: string; file: string; group?: FileGroup }; output: { opened: true } }
     'scm.copy': { input: { text: string }; output: { copied: true } }
   }
   interface PluginPanelEvents {

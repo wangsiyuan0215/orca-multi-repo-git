@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -104,6 +104,88 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('opens a native diff for a changed file and the source file otherwise', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-open-'))
+  const previous = process.env.ORCA_CLI_COMMAND
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    const stub = join(root, 'orca-stub')
+    const log = join(root, 'orca-args.json')
+    writeFileSync(
+      stub,
+      `#!/usr/bin/env node
+const fs = require('fs')
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)))
+if (process.env.ORCA_DIFF_STUB_FAIL) {
+  process.stdout.write(JSON.stringify({ ok: false }))
+  process.exit(1)
+}
+process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
+`
+    )
+    chmodSync(stub, 0o755)
+    process.env.ORCA_CLI_COMMAND = stub
+    const host = mockHost({
+      results: {
+        'workspace.readContext': {
+          workspaceId: 'ws1',
+          branch: 'main',
+          displayName: 'demo',
+          terminals: []
+        },
+        'workspace.list': {
+          workspaces: [
+            {
+              id: 'ws1',
+              kind: 'worktree',
+              name: 'demo',
+              path: root,
+              branch: 'main',
+              hostId: 'local'
+            }
+          ],
+          truncated: false
+        },
+        'editor.open': { opened: true }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      assert.deepEqual(await worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' }), { opened: true })
+      assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')), [
+        'file',
+        'diff',
+        join(root, 'README.md'),
+        '--worktree',
+        'path:' + root,
+        '--focus',
+        '--json'
+      ])
+      assert.deepEqual(host.callsOf('editor.open'), [])
+
+      await worker.request('scm.stage', { path: root, file: 'README.md' })
+      await worker.request('scm.open', { path: root, file: 'README.md', group: 'staged' })
+      assert.equal(JSON.parse(readFileSync(log, 'utf8')).includes('--staged'), true)
+
+      await worker.request('scm.open', { path: root, file: 'README.md' })
+      assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws1', path: 'README.md' }])
+
+      process.env.ORCA_DIFF_STUB_FAIL = '1'
+      writeFileSync(join(root, 'README.md'), 'changed again\n')
+      await worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' })
+      assert.deepEqual(host.callsOf('editor.open').at(-1), { workspaceId: 'ws1', path: 'README.md' })
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    if (previous === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = previous
+    delete process.env.ORCA_DIFF_STUB_FAIL
     rmSync(root, { recursive: true, force: true })
   }
 })

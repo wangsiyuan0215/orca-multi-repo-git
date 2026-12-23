@@ -68,7 +68,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `scm.patch`          | `git format-patch -1 --stdout` (or `stash show -p`) for "Create Patch…"       |
 | `scm.generate`       | AI commit message with Orca's configured agent, model and agentArgs         |
 | `scm.generateStop`   | Kills the running commit-message agent for that repo                         |
-| `scm.open`           | Opens a file in Orca's editor (`editor.open`)                                |
+| `scm.open`           | Opens a Changes file's native diff via the Orca CLI, otherwise `editor.open` |
 
 Every mutation returns the fresh `ScmRepoDetail` and posts `scm.changed`.
 
