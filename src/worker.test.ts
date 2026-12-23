@@ -4,7 +4,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { findBinary } from './commit-ai'
-import { nodeBin, useSettings } from './test-support'
+import { nodeBin, resetSettings, useSettings } from './test-support'
 import * as main from './worker'
 
 // nodeBin adds .cmd on Windows, matching orca.cmd there.
@@ -62,7 +62,7 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
 
     const ui = await worker.request('scm.ui')
     assert.equal(typeof ui.chrome['refresh-cw'], 'string')
-    assert.equal(ui.viewMode === 'list' || ui.viewMode === 'tree', true)
+    assert.equal(ui.viewMode, 'list')
 
     const detail = await worker.request('scm.repo', { path: root })
     assert.equal(detail.files[0]?.group, 'untracked')
@@ -337,7 +337,7 @@ test('shows the parent branch and sync counts in the status bar', async () => {
       assert.equal(
         host.callsOf('statusBar.update').some((call) => {
           const row = call as Record<string, unknown>
-          return /Loading…|加载中…/.test(String(row.text)) && row.tooltip === `${remote} · main`
+          return /Loading…/.test(String(row.text)) && row.tooltip === `${remote} · main`
         }),
         true
       )
@@ -431,7 +431,6 @@ test('updates the status bar when the focused workspace changes', async () => {
 test('shows Chinese loading text for a zh language pack', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-status-zh-'))
   const dbDir = mkdtempSync(join(tmpdir(), 'scm-status-lang-'))
-  const previousDb = process.env.ORCA_PROFILE_DB
   try {
     initRepo(root)
     useSettings(dbDir, { uiLanguage: 'plugin:acme.zh-pack/zh' })
@@ -447,8 +446,7 @@ test('shows Chinese loading text for a zh language pack', async () => {
       await worker.deactivate()
     }
   } finally {
-    if (previousDb === undefined) delete process.env.ORCA_PROFILE_DB
-    else process.env.ORCA_PROFILE_DB = previousDb
+    resetSettings()
     rmSync(root, { recursive: true, force: true })
     rmSync(dbDir, { recursive: true, force: true })
   }
@@ -509,6 +507,7 @@ test('runs file, branch, commit and AI actions through the worker', async () => 
       await worker.deactivate()
     }
   } finally {
+    resetSettings()
     rmSync(root, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })
     rmSync(settings, { recursive: true, force: true })
@@ -673,7 +672,7 @@ test('does not paint the status bar while the parent repo is syncing', async () 
 test('takes the loading language from the system when Orca follows it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-status-system-lang-'))
   const tools = mkdtempSync(join(tmpdir(), 'scm-status-tools-'))
-  const previous = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL, DB: process.env.ORCA_PROFILE_DB }
+  const previous = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL }
   try {
     initRepo(root)
     useSettings(tools, {})
@@ -698,8 +697,7 @@ test('takes the loading language from the system when Orca follows it', async ()
     process.env.PATH = previous.PATH
     if (previous.LC_ALL === undefined) delete process.env.LC_ALL
     else process.env.LC_ALL = previous.LC_ALL
-    if (previous.DB === undefined) delete process.env.ORCA_PROFILE_DB
-    else process.env.ORCA_PROFILE_DB = previous.DB
+    resetSettings()
     rmSync(root, { recursive: true, force: true })
     rmSync(tools, { recursive: true, force: true })
   }
@@ -776,6 +774,22 @@ test('reports a missing clipboard tool on the other platforms', async () => {
     for (const value of ['darwin', 'win32', 'linux'].filter((name) => name !== platform.value)) {
       Object.defineProperty(process, 'platform', { ...platform, value })
       await assert.rejects(worker.request('scm.copy', { text: 'x' }), /Could not copy/)
+    }
+    // nodeBin's .cmd stubs are not found by spawnSync on Windows; the fallback order is the same everywhere.
+    if (platform.value !== 'win32') {
+      const out = join(empty, 'xsel.json')
+      nodeBin(empty, 'xclip', 'process.exit(1)')
+      nodeBin(
+        empty,
+        'xsel',
+        `const chunks = []
+process.stdin.on('data', (chunk) => chunks.push(chunk)).on('end', () => {
+  require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify([process.argv.slice(2), Buffer.concat(chunks).toString('utf8')]))
+})`
+      )
+      Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+      assert.deepEqual(await worker.request('scm.copy', { text: '复制 x' }), { copied: true })
+      assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), [['--clipboard', '--input'], '复制 x'])
     }
   } finally {
     Object.defineProperty(process, 'platform', platform)

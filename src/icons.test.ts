@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { chromeIcons, resolveFileIcon, safeThemeSvg } from './icons'
+import './test-support'
 
 test('returns chrome icons and a file icon svg', () => {
   const chrome = chromeIcons()

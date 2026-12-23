@@ -35,6 +35,7 @@ import {
   workspaceRelative
 } from './git'
 import type { GitOp } from './protocol'
+import './test-support'
 
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
@@ -895,8 +896,10 @@ test('pulls, pushes, fast-forwards and force-pushes through a remote', () => {
     git(other, ['push'])
     git(root, ['commit', '--allow-empty', '-m', 'h'])
     writeFileSync(join(root, 'clash.txt'), 'local\n')
-    assert.throws(() => syncRepo(root), /overwritten/)
+    // git words this refusal in the user's language, so check the outcome instead of the message.
+    assert.throws(() => syncRepo(root))
     assert.equal(readRepo(root).operation, null)
+    assert.equal(localTip('main'), 'h')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })

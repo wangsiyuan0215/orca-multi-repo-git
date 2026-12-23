@@ -1,5 +1,6 @@
 // Shared by the *.test.ts files only.
-import { chmodSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -33,3 +34,10 @@ export function nodeBin(dir: string, name: string, js: string): string {
   chmodSync(path, 0o755)
   return path
 }
+
+// Every test file starts from fixed English settings, never the developer's real Orca profile or system language.
+// Tests that call useSettings call this in `finally`.
+const baseline = mkdtempSync(join(tmpdir(), 'mrg-settings-'))
+export const resetSettings = (): void => useSettings(baseline, { uiLanguage: 'en' })
+resetSettings()
+process.on('exit', () => rmSync(baseline, { recursive: true, force: true }))

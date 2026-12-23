@@ -15,7 +15,7 @@ import {
   STOPPED,
   stopCommitMessage
 } from './commit-ai'
-import { nodeBin, useSettings } from './test-support'
+import { nodeBin, resetSettings, useSettings } from './test-support'
 
 function stagedRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), 'mrg-ai-repo-'))
@@ -81,17 +81,22 @@ test('runs the commit-message agent outside the repository', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mrg-ai-test-'))
   const repo = stagedRepo()
   const record = join(dir, 'cwd.txt')
-  nodeBin(dir, 'cursor-agent', `require('fs').writeFileSync(${JSON.stringify(record)}, process.cwd()); process.stdout.write('Add notes\\n')`)
+  // Path strings differ by OS (/private/var, 8.3 names); whether the repo file is in reach does not.
+  nodeBin(
+    dir,
+    'cursor-agent',
+    `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(record)}, String(fs.existsSync('notes.txt'))); process.stdout.write('Add notes\\n')`
+  )
   useSettings(dir, {})
   const previous = process.env.PATH
   process.env.PATH = `${dir}${previous ? delimiter + previous : ''}`
   try {
     const message = await generateCommitMessage(repo)
     assert.equal(message, 'Add notes')
-    const cwd = readFileSync(record, 'utf8').trim()
-    assert.equal(cwd === repo, false)
+    assert.equal(readFileSync(record, 'utf8'), 'false')
     assert.equal(stopCommitMessage(repo), false)
   } finally {
+    resetSettings()
     process.env.PATH = previous
     rmSync(dir, { recursive: true, force: true })
     rmSync(repo, { recursive: true, force: true })
@@ -114,6 +119,7 @@ test('refuses when AI is off or no agent is installed', async () => {
       await assert.rejects(generateCommitMessage(dir), /No Source Control AI agent/)
     }
   } finally {
+    resetSettings()
     for (const key of keys) {
       if (previous[key] === undefined) delete process.env[key]
       else process.env[key] = previous[key]
@@ -150,6 +156,7 @@ process.stdout.write('Custom message\\n')`
     custom(`"${nodeBin(dir, 'no-stdin', `process.stdout.write('Quick answer\\n')`)}"`)
     assert.equal(await generateCommitMessage(repo), 'Quick answer')
   } finally {
+    resetSettings()
     rmSync(dir, { recursive: true, force: true })
     rmSync(repo, { recursive: true, force: true })
   }
@@ -168,10 +175,15 @@ test('stops an agent that ignores SIGTERM', async () => {
   try {
     const pending = generateCommitMessage(repo)
     await assert.rejects(generateCommitMessage(repo), /already being generated/)
-    while (!existsSync(ready)) await new Promise((resolve) => setTimeout(resolve, 20))
+    const deadline = Date.now() + 20_000
+    while (!existsSync(ready)) {
+      assert.equal(Date.now() < deadline, true, 'the stub agent never started')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
     assert.equal(stopCommitMessage(repo), true)
     await assert.rejects(pending, (error) => error instanceof Error && error.message === STOPPED)
   } finally {
+    resetSettings()
     rmSync(dir, { recursive: true, force: true })
     rmSync(repo, { recursive: true, force: true })
   }
@@ -189,6 +201,7 @@ test('times out an agent that never answers', async () => {
     await assert.rejects(pending, /timed out/)
   } finally {
     mock.timers.reset()
+    resetSettings()
     rmSync(dir, { recursive: true, force: true })
     rmSync(repo, { recursive: true, force: true })
   }
