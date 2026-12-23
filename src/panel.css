@@ -6,6 +6,7 @@
   font: 13px/22px var(--orca-font-sans, system-ui, sans-serif);
   /* Orca has no success token, so push green is picked per color scheme. */
   --scm-ahead: #1a7f37;
+  --scm-running: #9a6700;
   --scm-behind: var(--orca-destructive);
   /* Deeper than --scm-behind so a deleted upstream does not read as "has updates". */
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 35%);
@@ -14,6 +15,7 @@
 :root.dark {
   color-scheme: dark;
   --scm-ahead: #3fb950;
+  --scm-running: #d29922;
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 30%);
 }
 html,
@@ -190,8 +192,22 @@ textarea:focus-visible {
   flex: 1;
   height: auto;
 }
-.pane.branches {
+.pane.branches,
+.pane.actions {
   border-top: 1px solid var(--orca-border, var(--orca-input));
+}
+.pane.actions {
+  flex: none;
+}
+.pane.actions.open {
+  height: var(--actions-h, 240px);
+}
+.pane.actions.open.fill {
+  flex: 1;
+  height: auto;
+}
+.sash + .pane.actions {
+  border-top: 0;
 }
 .sash + .pane.branches {
   border-top: 0;
@@ -545,9 +561,63 @@ textarea {
 .pane.changes .repo-body {
   padding-bottom: 6px;
 }
-.pane.branches .repo-body {
+.pane.branches .repo-body,
+.pane.actions .repo-body {
   --indent: 18px;
   --step: 16px;
+}
+.run-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--orca-muted-foreground);
+}
+.run-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+}
+.run-icon.passed {
+  color: var(--scm-ahead);
+}
+.run-icon.failed {
+  color: var(--orca-destructive);
+}
+.run-icon.running {
+  color: var(--scm-running);
+}
+.run-icon.running svg {
+  animation: scm-spin 0.8s linear infinite;
+}
+.run.failed .name {
+  color: var(--orca-destructive);
+}
+.run:hover .row-actions,
+.run:focus-within .row-actions {
+  display: flex;
+}
+.run:hover .when,
+.run:focus-within .when {
+  display: none;
+}
+.badge.failed {
+  color: var(--orca-destructive);
+  background: color-mix(in srgb, var(--orca-destructive) 16%, transparent);
+}
+.badge.running {
+  color: var(--scm-running);
+  background: color-mix(in srgb, var(--scm-running) 16%, transparent);
+}
+.pane.actions .commit-body::before {
+  left: calc(var(--indent) + var(--step) + 8px);
+}
+.pane.actions .commit-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 2 + 20px);
 }
 .repo-name {
   font-weight: 600;

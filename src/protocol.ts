@@ -141,6 +141,44 @@ export type GitOp =
   | 'continueAm'
   | 'abortAm'
 
+export type RunState = 'running' | 'passed' | 'failed' | 'cancelled' | 'idle'
+
+export type ActionRun = {
+  id: number
+  workflow: string
+  title: string
+  event: string
+  state: RunState
+  createdAt: number | null
+  /** Changes when the run is re-run; its jobs are cached until then. */
+  updatedAt: number | null
+  url: string
+}
+
+export type ActionJob = {
+  id: number
+  name: string
+  state: RunState
+  seconds: number | null
+  url: string
+}
+
+export type RepoActions = {
+  path: string
+  /** `owner/name` on github.com. */
+  slug: string
+  branch: string
+  runs: ActionRun[]
+  error?: string
+}
+
+export type ActionsSnapshot = {
+  gh: 'ok' | 'missing' | 'unauthenticated'
+  repos: RepoActions[]
+}
+
+export type ActionOp = 'rerunFailed' | 'rerun' | 'cancel'
+
 declare module 'orca' {
   interface PluginRequests {
     'scm.snapshot': { output: ScmSnapshot }
@@ -166,6 +204,10 @@ declare module 'orca' {
     'scm.patch': { input: { path: string; hash: string }; output: { patch: string } }
     'scm.open': { input: { path: string; file: string; group?: FileGroup }; output: { opened: true } }
     'scm.copy': { input: { text: string }; output: { copied: true } }
+    /** `views`: repo path → branch (local, or remote like `origin/x`) to show instead of the checked-out one. */
+    'scm.actions': { input: { views?: Record<string, string>; fresh?: boolean }; output: ActionsSnapshot }
+    'scm.actionJobs': { input: { path: string; runId: number }; output: { jobs: ActionJob[] } }
+    'scm.actionOp': { input: { path: string; runId: number; op: ActionOp }; output: RepoActions }
   }
   interface PluginPanelEvents {
     'scm.changed': { workspaceId: string | null }

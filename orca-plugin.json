@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "multi-repo-git",
   "name": "Multi-Repo Git",
-  "version": "1.5.0",
-  "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel, plus a status-bar sync for the parent repo.",
+  "version": "1.6.0",
+  "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel, GitHub Actions runs per branch, plus a status-bar sync for the parent repo.",
   "author": { "name": "wangsiyuan0215" },
   "repository": "https://github.com/wangsiyuan0215/orca-multi-repo-git",
   "license": "MIT",
@@ -35,6 +35,12 @@
       "path": "media/screenshot-menus.png",
       "alt": "A repo right-click menu with fetch, pull, push and stash, beside a branch right-click menu with switch, merge, rebase and checkout.",
       "caption": "Git actions on right-click"
+    },
+    {
+      "path": "media/screenshot-actions.png",
+      "alt": "The GitHub Actions pane: latest workflow runs per repo branch, a failed run expanded into its jobs, beside its re-run / cancel menu.",
+      "caption": "GitHub Actions for every repo",
+      "theme": "dark"
     }
   ],
   "engines": {

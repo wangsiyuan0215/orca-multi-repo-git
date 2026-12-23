@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.0 — 2026-12-23
+
+### Features
+
+- GitHub Actions pane (collapsed by default): the latest 10 workflow runs of each repo's checked-out branch, refreshed every 30 seconds while open, with a refresh button and drag-to-resize. Uses your own `gh` login.
+- Expand a run to see its jobs; right-click to re-run failed jobs, re-run all jobs, cancel (with confirmation), open on GitHub or copy the link.
+- "View Actions" in the branch right-click menu shows that branch's runs.
+- Windows and Linux are now supported alongside macOS.
+
 ## 1.5.0 — 2026-12-23
 
 ### Features

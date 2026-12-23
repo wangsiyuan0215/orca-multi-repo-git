@@ -36,6 +36,7 @@ const ZH = {
   Refresh: '刷新',
   'Refresh repositories': '刷新仓库',
   'Resize branches': '调整分支区域大小',
+  'Resize GitHub Actions': '调整 GitHub Actions 区域大小',
   'More Actions…': '更多操作…',
   Commit: '提交',
   'Commit {0}': '提交 {0}',
@@ -170,7 +171,31 @@ const ZH = {
   'Resolve conflicts before syncing.': '请先解决冲突再同步。',
   'Finish the current git operation before syncing.': '请先完成当前的 Git 操作再同步。',
   'Cannot sync a detached HEAD.': '无法在分离的 HEAD 上同步。',
-  'Could not open the diff.': '无法打开差异。'
+  'Could not open the diff.': '无法打开差异。',
+  'Refresh GitHub Actions': '刷新 GitHub Actions',
+  'GitHub CLI (gh) is not installed.': '未安装 GitHub CLI（gh）。',
+  'Run gh auth login to sign in to GitHub.': '请运行 gh auth login 登录 GitHub。',
+  'No GitHub repositories in this workspace.': '此工作区中没有 GitHub 仓库。',
+  'No branch is checked out.': '当前没有签出分支。',
+  'No workflow runs on {0}': '{0} 上没有 workflow 运行',
+  'Loading runs…': '正在加载运行…',
+  'Loading jobs…': '正在加载 job…',
+  'No jobs': '没有 job',
+  '{0} failed': '{0} 个失败',
+  '{0} running': '{0} 个运行中',
+  'Re-run Failed Jobs': '重新运行失败的 job',
+  'Re-run All Jobs': '重新运行全部 job',
+  'Cancel Run': '取消运行',
+  'Cancel {0}? Jobs still running will stop.': '取消 {0}？仍在运行的 job 会被停止。',
+  'Open on GitHub': '在 GitHub 打开',
+  'Open Actions on GitHub': '在 GitHub 打开 Actions',
+  'Copy Link': '复制链接',
+  'View Actions': '查看 Actions',
+  'Show the checked-out branch': '显示当前签出的分支',
+  'Link copied: {0}': '已复制链接：{0}',
+  'Unknown workflow run.': '未知的 workflow 运行。',
+  'Invalid workflow run.': '无效的 workflow 运行。',
+  'This run cannot do that now.': '该运行当前无法执行此操作。'
 }
 const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
 const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })
@@ -202,7 +227,11 @@ const state = {
   repoErrors: {},
   refTokens: {},
   commitRefs: {},
-  ui: { changes: true, branches: true, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, sortBy: 'path', hidden: {} },
+  ui: { changes: true, branches: true, actions: false, actionsBranch: {}, open: {}, viewMode: 'list', tab: 'local', branchesH: 280, actionsH: 240, sortBy: 'path', hidden: {} },
+  actions: null,
+  actionsError: '',
+  jobs: {},
+  runPending: {},
   messages: {},
   generating: {},
   selected: '',
@@ -306,6 +335,11 @@ async function doRefresh(force, token) {
       state.refTokens = {}
       state.commitRefs = {}
       cardCache = {}
+      state.actions = null
+      state.actionsError = ''
+      state.jobs = {}
+      state.runPending = {}
+      startActions()
     }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
     trackRepoTokens(snapshot)
@@ -391,10 +425,13 @@ async function loadUi(workspaceId) {
   state.ui = {
     changes: true,
     branches: true,
+    actions: false,
+    actionsBranch: {},
     open: {},
     viewMode: state.uiChrome?.viewMode || 'list',
     tab: 'local',
     branchesH: 280,
+    actionsH: 240,
     sortBy: 'path',
     hidden: {}
   }
@@ -404,10 +441,13 @@ async function loadUi(workspaceId) {
     state.ui = {
       changes: stored.changes !== false,
       branches: stored.branches !== false,
+      actions: stored.actions === true,
+      actionsBranch: stored.actionsBranch && typeof stored.actionsBranch === 'object' ? stored.actionsBranch : {},
       open: migrateOpen(stored.open && typeof stored.open === 'object' ? stored.open : {}),
       viewMode: stored.viewMode === 'tree' ? 'tree' : stored.viewMode === 'list' ? 'list' : state.ui.viewMode,
       tab: TABS.some((item) => item[0] === stored.tab) ? stored.tab : 'local',
       branchesH: typeof stored.branchesH === 'number' ? stored.branchesH : 280,
+      actionsH: typeof stored.actionsH === 'number' ? stored.actionsH : 240,
       sortBy: stored.sortBy === 'name' || stored.sortBy === 'status' ? stored.sortBy : 'path',
       hidden: stored.hidden && typeof stored.hidden === 'object' ? stored.hidden : {}
     }
@@ -435,11 +475,24 @@ function isOpen(kind, path) {
 
 async function toggle(kind, path) {
   const key = kind + ':' + path
-  state.ui.open[key] = kind === 'g' ? state.ui.open[key] === false : !state.ui.open[key]
+  state.ui.open[key] = kind === 'g' || kind === 'a' ? state.ui.open[key] === false : !state.ui.open[key]
   state.toggled = key
-  if (kind === 'r' || kind === 'k') state.selected = key
+  if (kind === 'r' || kind === 'k' || kind === 'j') state.selected = key
+  if (kind === 'j') {
+    // Jobs come from GitHub (~1 s cold): draw the row open now, fill the jobs in when they arrive.
+    render(true)
+    void saveUi()
+    if (!state.ui.open[key]) return
+    try {
+      await loadJobs(path)
+    } catch (error) {
+      state.error = error.message || String(error)
+    }
+    render(true)
+    return
+  }
   await saveUi()
-  if (kind !== 'g' && state.ui.open[key]) {
+  if (kind !== 'g' && kind !== 'a' && state.ui.open[key]) {
     try {
       if (kind === 'r') await loadCommits(path)
       else if (kind === 'k') {
@@ -486,6 +539,96 @@ async function loadCommitFiles(key, token = refreshSeq) {
   const hash = key.slice(key.lastIndexOf('|') + 1)
   const files = await orca.plugin.request('scm.commitFiles', { path, hash })
   if (token === refreshSeq) state.files[key] = files
+}
+
+const ACTIONS_POLL_MS = 30000
+let actionsTimer = 0
+let actionsSeq = 0
+
+function startActions() {
+  void loadActions(false)
+  scheduleActions()
+}
+
+function scheduleActions() {
+  clearTimeout(actionsTimer)
+  if (!state.ui.actions) return
+  actionsTimer = setTimeout(async () => {
+    if (!document.hidden) await loadActions(false)
+    scheduleActions()
+  }, ACTIONS_POLL_MS)
+}
+
+async function loadActions(fresh) {
+  if (!state.ui.actions || !state.snapshot?.workspaceId || state.snapshot.unsupported) return
+  const seq = ++actionsSeq
+  try {
+    const actions = await orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000 })
+    if (seq !== actionsSeq) return
+    state.actions = actions
+    state.actionsError = ''
+    const listed = new Set(actions.repos.flatMap((repo) => repo.runs.map((run) => repo.path + '|' + run.id)))
+    await Promise.all(
+      Object.keys(state.ui.open)
+        .filter((key) => state.ui.open[key] && key.startsWith('j:') && listed.has(key.slice(2)))
+        .map((key) => loadJobs(key.slice(2)).catch(() => {}))
+    )
+  } catch (error) {
+    if (seq === actionsSeq) state.actionsError = error.message || String(error)
+  }
+  if (seq === actionsSeq) render(false)
+}
+
+async function loadJobs(key) {
+  const cut = key.lastIndexOf('|')
+  const { jobs } = await orca.plugin.request('scm.actionJobs', { path: key.slice(0, cut), runId: Number(key.slice(cut + 1)) }, { timeoutMs: 60000 })
+  state.jobs[key] = jobs
+}
+
+async function actionOp(item, run, op) {
+  const key = item.path + '|' + run.id
+  state.runPending[key] = true
+  render(true)
+  try {
+    const fresh = await orca.plugin.request('scm.actionOp', { path: item.path, runId: run.id, op }, { timeoutMs: 60000 })
+    if (state.actions) state.actions = { ...state.actions, repos: state.actions.repos.map((repo) => (repo.path === fresh.path ? fresh : repo)) }
+    state.error = ''
+  } catch (error) {
+    state.error = error.message || String(error)
+  }
+  render(true)
+  // GitHub takes a moment to queue the run again; look once more before dropping the spinner.
+  setTimeout(async () => {
+    await loadActions(true)
+    delete state.runPending[key]
+    render(true)
+  }, 5000)
+}
+
+async function viewActions(repo, item) {
+  const view = item.kind === 'local' && item.current ? '' : item.name
+  state.ui.actionsBranch = { ...state.ui.actionsBranch }
+  if (view) state.ui.actionsBranch[repo.path] = view
+  else delete state.ui.actionsBranch[repo.path]
+  state.ui.actions = true
+  state.ui.open['a:' + repo.path] = true
+  await saveUi()
+  render(true)
+  startActions()
+}
+
+async function openUrl(url) {
+  if (!orca.shell?.openExternal) {
+    await copyText(url)
+    showToast(t('Link copied: {0}', url))
+    return
+  }
+  try {
+    await orca.shell.openExternal(url)
+  } catch (error) {
+    state.error = error.message || String(error)
+    render(true)
+  }
 }
 
 function refKey(repo, item) {
@@ -658,7 +801,11 @@ function render(force) {
     state.commits,
     state.files,
     state.error,
-    state.repoErrors
+    state.repoErrors,
+    state.actions,
+    state.actionsError,
+    state.jobs,
+    state.runPending
   ])
   if (!force && data === renderedData) return
   renderedData = data
@@ -676,6 +823,7 @@ function render(force) {
     }
   })
   document.documentElement.style.setProperty('--branches-h', Math.max(120, state.ui.branchesH) + 'px')
+  document.documentElement.style.setProperty('--actions-h', Math.max(120, state.ui.actionsH) + 'px')
   if (!snapshot) {
     app.append(empty(t('Loading…')))
     return
@@ -690,14 +838,17 @@ function render(force) {
   }
   if (snapshot.scanNote) app.append(empty(t(snapshot.scanNote)))
   app.append(pane('changes', t('Changes'), snapshot, renderChanges))
-  if (state.ui.changes && state.ui.branches) app.append(sash())
+  if (state.ui.changes && state.ui.branches) app.append(sash('branches'))
   app.append(pane('branches', t('Repositories'), snapshot, renderBranches))
+  if (state.ui.actions && (state.ui.changes || state.ui.branches)) app.append(sash('actions'))
+  app.append(pane('actions', 'GitHub Actions', snapshot, renderActions))
 }
 
 function pane(key, title, snapshot, body) {
   const wrap = document.createElement('section')
   wrap.className = 'pane ' + key + (state.ui[key] ? ' open' : ' collapsed')
   if (key === 'branches' && state.ui.branches && !state.ui.changes) wrap.classList.add('fill')
+  if (key === 'actions' && state.ui.actions && !state.ui.changes && !state.ui.branches) wrap.classList.add('fill')
   const head = document.createElement('div')
   head.className = 'pane-head'
   const toggleBtn = document.createElement('button')
@@ -705,7 +856,8 @@ function pane(key, title, snapshot, body) {
   toggleBtn.className = 'grow'
   toggleBtn.setAttribute('aria-expanded', String(state.ui[key]))
   toggleBtn.append(twist(state.ui[key], 'p:' + key), text(title))
-  if (key !== 'branches') toggleBtn.append(badge(sectionCount(snapshot)))
+  if (key === 'changes') toggleBtn.append(badge(sectionCount(snapshot)))
+  else if (key === 'actions') toggleBtn.append(...actionsBadges())
   else {
     const tab = document.createElement('span')
     tab.className = 'muted pane-tab'
@@ -731,6 +883,7 @@ function pane(key, title, snapshot, body) {
       })
     }
     saveUi()
+    if (key === 'actions') startActions()
   })
   head.append(toggleBtn)
   const actions = document.createElement('div')
@@ -751,6 +904,8 @@ function pane(key, title, snapshot, body) {
     const viewBtn = iconBtn(chrome('ellipsis'), t('View & Sort'), () => openMenu(viewBtn, viewSortMenu(snapshot)))
     viewBtn.setAttribute('aria-haspopup', 'menu')
     actions.append(viewBtn)
+  } else if (key === 'actions') {
+    if (state.ui.actions) actions.append(spinBtn(t('Refresh GitHub Actions'), () => loadActions(true)))
   } else {
     if (state.ui.branches) {
       for (const [id, label, icon] of TABS) {
@@ -779,21 +934,24 @@ function pane(key, title, snapshot, body) {
   return wrap
 }
 
-function sash() {
+function sash(key) {
   const el = document.createElement('div')
   el.className = 'sash'
   el.setAttribute('role', 'separator')
   el.setAttribute('aria-orientation', 'horizontal')
-  el.setAttribute('aria-label', t('Resize branches'))
+  el.setAttribute('aria-label', t(key === 'actions' ? 'Resize GitHub Actions' : 'Resize branches'))
   el.addEventListener('mousedown', (event) => {
     event.preventDefault()
     const startY = event.clientY
-    const startH = state.ui.branchesH
+    const startH = state.ui[key + 'H']
     el.classList.add('drag')
+    const fixed = [...app.querySelectorAll('.pane.open:not(.fill):not(.changes)')]
+      .filter((pane) => !pane.classList.contains(key))
+      .reduce((sum, pane) => sum + pane.offsetHeight, 0)
     const move = (next) => {
-      const max = Math.max(120, app.clientHeight - 80)
-      state.ui.branchesH = Math.min(max, Math.max(120, startH - (next.clientY - startY)))
-      document.documentElement.style.setProperty('--branches-h', state.ui.branchesH + 'px')
+      const max = Math.max(120, app.clientHeight - 80 - fixed)
+      state.ui[key + 'H'] = Math.min(max, Math.max(120, startH - (next.clientY - startY)))
+      document.documentElement.style.setProperty('--' + key + '-h', state.ui[key + 'H'] + 'px')
     }
     const up = async () => {
       window.removeEventListener('mousemove', move)
@@ -1288,6 +1446,220 @@ function branchRepo(repo) {
   }
   wrap.append(body)
   return wrap
+}
+
+const RUN_ICONS = { passed: 'circle-check', failed: 'circle-x', running: 'loader-circle', cancelled: 'circle-slash', idle: 'circle' }
+
+function actionsBadges() {
+  const repos = state.actions?.repos || []
+  const failed = repos.filter((repo) => repo.runs[0]?.state === 'failed').length
+  const running = repos.reduce((sum, repo) => sum + repo.runs.filter((run) => run.state === 'running').length, 0)
+  const out = []
+  for (const [count, kind, label] of [[failed, 'failed', '{0} failed'], [running, 'running', '{0} running']]) {
+    if (!count) continue
+    const el = badge(count)
+    el.classList.add(kind)
+    el.title = t(label, count)
+    out.push(el)
+  }
+  return out
+}
+
+function renderActions(snapshot) {
+  const box = document.createElement('div')
+  box.className = 'pane-tree'
+  const actions = state.actions
+  if (state.actionsError) box.append(empty(t(state.actionsError)))
+  if (!actions) {
+    if (!state.actionsError) box.append(empty(t('Loading runs…')))
+    return box
+  }
+  const blocked = { missing: 'GitHub CLI (gh) is not installed.', unauthenticated: 'Run gh auth login to sign in to GitHub.' }[actions.gh]
+  if (blocked) {
+    box.append(empty(t(blocked)))
+    return box
+  }
+  const byPath = new Map(actions.repos.map((item) => [item.path, item]))
+  const shown = shownRepos(snapshot).filter((repo) => byPath.has(repo.path))
+  if (!shown.length) box.append(empty(t('No GitHub repositories in this workspace.')))
+  for (const repo of shown) box.append(actionsRepo(repo, byPath.get(repo.path)))
+  return box
+}
+
+function actionsRepo(repo, item) {
+  const wrap = document.createElement('div')
+  wrap.className = 'repo'
+  const key = 'a:' + repo.path
+  const open = state.ui.open[key] !== false
+  const head = document.createElement('div')
+  head.className = 'repo-head branch-repo'
+  const githubActions = () => openUrl('https://github.com/' + item.slug + '/actions')
+  head.addEventListener('contextmenu', (event) =>
+    openContextMenu(event, head, [
+      { label: t('Open Actions on GitHub'), action: githubActions },
+      { label: t('Refresh'), action: () => loadActions(true) }
+    ])
+  )
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  const name = document.createElement('span')
+  name.className = 'repo-name'
+  name.textContent = repo.name
+  const where = document.createElement('span')
+  where.className = 'dir'
+  where.textContent = item.slug + ' · ' + (item.branch || '?')
+  toggleBtn.append(twist(open, key), iconSpan('repo-icon', chrome('folder-git-2')), name, where)
+  toggleBtn.addEventListener('click', () => toggle('a', repo.path))
+  head.append(toggleBtn)
+  const actions = document.createElement('div')
+  actions.className = 'head-actions'
+  const viewing = state.ui.actionsBranch[repo.path]
+  if (viewing) {
+    actions.append(
+      iconBtn(chrome('x'), t('Show the checked-out branch'), async () => {
+        state.ui.actionsBranch = { ...state.ui.actionsBranch }
+        delete state.ui.actionsBranch[repo.path]
+        await saveUi()
+        await loadActions(false)
+      })
+    )
+  }
+  actions.append(iconBtn(chrome('external-link'), t('Open Actions on GitHub'), githubActions))
+  head.append(actions)
+  wrap.append(head)
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'repo-body'
+  enter(body, key)
+  if (item.error) body.append(empty(t(item.error)))
+  else if (!item.branch) body.append(empty(t('No branch is checked out.')))
+  else if (!item.runs.length) body.append(empty(t('No workflow runs on {0}', item.branch)))
+  for (const run of item.runs) body.append(runBlock(item, run))
+  wrap.append(body)
+  return wrap
+}
+
+function runBlock(item, run) {
+  const wrap = document.createElement('div')
+  wrap.className = 'commit-block'
+  const key = item.path + '|' + run.id
+  const open = isOpen('j', key)
+  const pending = state.runPending[key]
+  const row = document.createElement('div')
+  row.className = 'commit run ' + (pending ? 'running' : run.state)
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
+  selectable(row, 'j:' + key)
+  row.addEventListener('contextmenu', (event) => openContextMenu(event, row, runMenu(item, run)))
+  // Fetch jobs while the pointer rests on the row, so a click usually opens with them already here.
+  let prefetch = 0
+  row.addEventListener('mouseenter', () => {
+    prefetch = setTimeout(() => {
+      if (!state.jobs[key]) loadJobs(key).catch(() => {})
+    }, 150)
+  })
+  row.addEventListener('mouseleave', () => clearTimeout(prefetch))
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  toggleBtn.append(twist(open, 'j:' + key), runIcon(pending ? 'running' : run.state))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = run.workflow
+  const title = document.createElement('span')
+  title.className = 'dir'
+  title.textContent = run.title
+  toggleBtn.append(name, title)
+  const when = document.createElement('span')
+  when.className = 'when'
+  when.textContent = run.event + (run.createdAt ? ' · ' + ago(run.createdAt) : '')
+  toggleBtn.append(when)
+  toggleBtn.title = run.workflow + ': ' + run.title
+  toggleBtn.addEventListener('click', () => toggle('j', key))
+  row.append(toggleBtn)
+  const actions = document.createElement('div')
+  actions.className = 'row-actions'
+  if (!pending && (run.state === 'failed' || run.state === 'cancelled')) {
+    actions.append(iconBtn(chrome('rotate-cw'), t('Re-run Failed Jobs'), () => actionOp(item, run, 'rerunFailed')))
+  }
+  actions.append(iconBtn(chrome('external-link'), t('Open on GitHub'), () => openUrl(run.url)))
+  const more = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(more, runMenu(item, run)))
+  more.setAttribute('aria-haspopup', 'menu')
+  actions.append(more)
+  row.append(actions)
+  wrap.append(row)
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'commit-body'
+  enter(body, 'j:' + key)
+  const jobs = state.jobs[key]
+  if (!jobs) body.append(empty(t('Loading jobs…')))
+  else if (!jobs.length) body.append(empty(t('No jobs')))
+  else for (const job of jobs) body.append(jobRow(job))
+  wrap.append(body)
+  return wrap
+}
+
+function jobRow(job) {
+  const row = document.createElement('div')
+  row.className = 'commit job ' + job.state
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2 + 20px)'
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'grow'
+  button.append(runIcon(job.state))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = job.name
+  button.append(name)
+  if (job.seconds !== null) {
+    const took = document.createElement('span')
+    took.className = 'when'
+    took.textContent = duration(job.seconds)
+    button.append(took)
+  }
+  button.title = t('Open on GitHub')
+  button.addEventListener('click', () => openUrl(job.url))
+  row.append(button)
+  return row
+}
+
+function runMenu(item, run) {
+  const pending = state.runPending[item.path + '|' + run.id]
+  const running = run.state === 'running'
+  return [
+    {
+      label: t('Re-run Failed Jobs'),
+      disabled: pending || (run.state !== 'failed' && run.state !== 'cancelled'),
+      action: () => actionOp(item, run, 'rerunFailed')
+    },
+    { label: t('Re-run All Jobs'), disabled: pending || running, action: () => actionOp(item, run, 'rerun') },
+    {
+      label: t('Cancel Run'),
+      disabled: pending || !running,
+      action: async () => {
+        if (await askConfirm(t('Cancel {0}? Jobs still running will stop.', run.workflow + ' · ' + run.title), t('Confirm'))) {
+          await actionOp(item, run, 'cancel')
+        }
+      }
+    },
+    '-',
+    { label: t('Open on GitHub'), action: () => openUrl(run.url) },
+    { label: t('Copy Link'), action: () => copyText(run.url) }
+  ]
+}
+
+function runIcon(runState) {
+  return iconSpan('run-icon ' + runState, chrome(RUN_ICONS[runState] || 'circle'))
+}
+
+function duration(seconds) {
+  if (seconds < 60) return seconds + 's'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return minutes + 'm ' + (seconds % 60) + 's'
+  return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
 }
 
 function refsFor(detail, tab) {
@@ -1915,6 +2287,8 @@ function refMenu(repo, item) {
     '-',
     { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
     item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
+    item.kind !== 'tag' && '-',
+    item.kind !== 'tag' && { label: t('View Actions'), action: () => viewActions(repo, item) },
     '-',
     { label: t('Copy'), action: () => copyText(ref) }
   ].filter(Boolean)

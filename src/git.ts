@@ -222,6 +222,18 @@ export async function readRemoteUrl(path: string, upstream: string | null): Prom
   return pickRemoteUrl(await gitAllowDiffAsync(path, ['remote', '-v']), upstream)
 }
 
+/** The checked-out branch, or `view` (local, or remote like `origin/x`), as named on its remote, plus that remote's URL. */
+export async function readBranchRemote(path: string, view?: string): Promise<{ branch: string; remoteUrl: string }> {
+  if (view) safeRef(view)
+  const name = view || (await gitAllowDiffAsync(path, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim()
+  if (!name) return { branch: '', remoteUrl: await readRemoteUrl(path, null) }
+  const listed = await gitAllowDiffAsync(path, ['for-each-ref', '--format=%(refname)%09%(upstream:short)', 'refs/heads/' + name, 'refs/remotes/' + name])
+  const rows = new Map(listed.split('\n').map((line) => [line.split('\t')[0], line.split('\t')[1] ?? ''] as const))
+  const upstream = rows.get('refs/heads/' + name) ?? (rows.has('refs/remotes/' + name) ? name : '')
+  const branch = upstream.includes('/') ? upstream.slice(upstream.indexOf('/') + 1) : name
+  return { branch, remoteUrl: await readRemoteUrl(path, upstream || null) }
+}
+
 function pickRemoteUrl(listed: string, upstream: string | null): string {
   const fetch = new Map<string, string>()
   for (const line of listed.split('\n')) {
@@ -233,7 +245,7 @@ function pickRemoteUrl(listed: string, upstream: string | null): string {
   return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/i, '$1')
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
   let next = 0
   const lane = async () => {

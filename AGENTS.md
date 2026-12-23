@@ -11,8 +11,8 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
-- **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. No telemetry.
-- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on Ubuntu and Windows against the latest Orca release; macOS is tested locally before each release, together with the 100% coverage gate of `git.ts`, `commit-ai.ts`, `worker.ts`.
+- **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
+- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on Ubuntu and Windows against the latest Orca release; macOS is tested locally before each release, together with the 100% coverage gate of `git.ts`, `commit-ai.ts`, `worker.ts`, `github.ts`.
 
 ## Business problem
 
@@ -21,7 +21,8 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 1. Every repo's changes, commit box, and Cursor-order actions (sync, pull, commit, refresh, ⋯ more)
 2. A Repositories pane with local / remote / stash / tag tabs, commit history (paged), and per-commit files
 3. GitLens-style right-click menus on repos and branches for the git operations that make sense locally
-4. Theme (light/dark) and language (zh / en) that follow Orca
+4. A GitHub Actions pane (collapsed by default): latest workflow runs of each repo's branch, jobs, re-run / cancel
+5. Theme (light/dark) and language (zh / en) that follow Orca
 
 ## Architecture (one sentence)
 
@@ -47,6 +48,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `src/git.ts`         | All git calls: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`          |
 | `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
+| `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
 | `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and `panel.js`                                   |
 | `src/panel.css`      | All panel styles, theme variables, animations                                                      |
 | `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
@@ -73,8 +75,11 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `scm.generate`       | AI commit message with Orca's configured agent, model and agentArgs         |
 | `scm.generateStop`   | Kills the running commit-message agent for that repo                         |
 | `scm.open`           | Opens a Changes file's native diff via the Orca CLI, otherwise `editor.open` |
+| `scm.actions`        | Per GitHub repo: last 10 runs of the checked-out branch, or the one picked via "View Actions" (`views`); `fresh` skips the 30 s cache |
+| `scm.actionJobs`     | `gh run view --json jobs` for a run `scm.actions` listed                      |
+| `scm.actionOp`       | `rerunFailed` / `rerun` / `cancel` on a listed run whose state allows it       |
 
-Every mutation returns the fresh `ScmRepoDetail` and posts `scm.changed`.
+Every mutation returns the fresh `ScmRepoDetail` and posts `scm.changed`. The Actions pane polls on its own (30 s, only while open), never in the 4 s poll.
 
 ## Performance contract (measured 2026-12-22)
 
@@ -166,6 +171,7 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 - SSH / WSL workspaces are refused (`isLocalHost`); remote support is out of scope for now.
 - The ⋯ / right-click menus implement git operations only. Not implemented on purpose: worktrees (Orca owns them), PRs, AI changelog/explain, open on remote, all Compare/diff views, Share/Copy/Favorites, terminal, commit graph, search.
 - Chinese covers `zh*` locales with Simplified text only.
+- GitHub Actions: github.com only (no GitHub Enterprise), workflow runs only (no outside checks such as Codecov, no logs, no `workflow_dispatch`, no PRs/releases). Links open through `orca.shell.openExternal` (the panel copies the link when that API is missing).
 
 ## Platform differences (required for every feature)
 
@@ -209,6 +215,7 @@ Every feature must account for platform differences at both the **host** level a
 | Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
 | File icons                             | `src/icons.ts`                                                         |
 | AI commit message                      | `src/commit-ai.ts`                                                     |
+| GitHub Actions pane                    | `src/github.ts`; panel `renderActions()`, `runBlock()`, `runMenu()`, `loadActions()`; "View Actions" in `refMenu()` |
 
 ## Known ceilings (intentional, see `shortcut:` comments)
 

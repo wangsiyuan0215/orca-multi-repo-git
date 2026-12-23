@@ -34,8 +34,9 @@ import {
   unstageFile,
   workspaceRelative
 } from './git'
+import { readActions, readJobs, runAction } from './github'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
-import type { FileGroup, GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
+import type { ActionOp, FileGroup, GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
 
 type Workspace = { id: string; path: string }
 
@@ -168,6 +169,23 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const path = repoPath(input)
     const workspace = await requireLocalWorkspace(orca)
     return withRepo(workspace, path, () => ({ patch: readPatch(path, hashOf(input)) }))
+  })
+
+  orca.panels.handle('scm.actions', async (input) => {
+    const workspace = await requireLocalWorkspace(orca)
+    const views = viewsOf(input)
+    const fresh = Boolean(input && typeof input === 'object' && (input as { fresh?: unknown }).fresh === true)
+    return readActions(knownRepos(workspace.path).map((path) => ({ path, view: views[path] })), fresh)
+  })
+  orca.panels.handle('scm.actionJobs', async (input) => {
+    const path = repoPath(input)
+    await withRepo(await requireLocalWorkspace(orca), path, () => null)
+    return { jobs: await readJobs(path, runIdOf(input)) }
+  })
+  orca.panels.handle('scm.actionOp', async (input) => {
+    const path = repoPath(input)
+    await withRepo(await requireLocalWorkspace(orca), path, () => null)
+    return runAction(path, runIdOf(input), actionOpOf(input))
   })
 
   orca.panels.handle('scm.copy', async (input) => {
@@ -632,6 +650,24 @@ function opOf(input: unknown): GitOp {
   const known = GIT_OPS.find((item) => item === op)
   if (!known) throw fail('invalid_params', 'Unknown git operation.')
   return known
+}
+
+function viewsOf(input: unknown): Record<string, string | undefined> {
+  const views = input && typeof input === 'object' ? (input as { views?: unknown }).views : undefined
+  if (!views || typeof views !== 'object') return {}
+  return Object.fromEntries(Object.entries(views).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== ''))
+}
+
+function runIdOf(input: unknown): number {
+  const runId = input && typeof input === 'object' ? (input as { runId?: unknown }).runId : undefined
+  if (typeof runId !== 'number' || !Number.isSafeInteger(runId) || runId <= 0) throw fail('invalid_params', 'Invalid workflow run.')
+  return runId
+}
+
+function actionOpOf(input: unknown): ActionOp {
+  const op = field(input, 'op')
+  if (op === 'rerunFailed' || op === 'rerun' || op === 'cancel') return op
+  throw fail('invalid_params', 'Unknown Actions operation.')
 }
 
 function checkoutKind(input: unknown): 'local' | 'remote' | 'tag' {
