@@ -4,7 +4,7 @@ import { execFile, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { generateCommitMessage, stopCommitMessage } from './commit-ai'
+import { commandLine, generateCommitMessage, stopCommitMessage } from './commit-ai'
 import {
   checkoutRef,
   commitRepo,
@@ -319,12 +319,7 @@ async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
       await hideStatusBar(orca)
       return
     }
-    const [summary] = await summarizeRepos(place.workspacePath, [parent], (path, work) => lock(resolve(path), work))
-    if (!summary) {
-      if (!(await statusPaintReady(orca, place))) return
-      await hideStatusBar(orca)
-      return
-    }
+    const summary = (await summarizeRepos(place.workspacePath, [parent], (path, work) => lock(resolve(path), work)))[0]!
     if (summary.error) {
       if (!(await statusPaintReady(orca, place))) return
       await showStatusBar(orca, '?', statusText(`Parent repository: ${summary.error}`, STATUS_TOOLTIP_MAX))
@@ -414,7 +409,7 @@ function statusLocale(): string {
     return locale.replaceAll('_', '-')
   }
   if (process.platform === 'darwin') {
-    const apple = spawnSync('defaults', ['read', '-g', 'AppleLocale'], { encoding: 'utf8' }).stdout.trim()
+    const apple = spawnSync('defaults', ['read', '-g', 'AppleLocale'], { encoding: 'utf8' }).stdout?.trim()
     if (apple) return apple.replaceAll('_', '-')
   }
   return (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en').replaceAll('_', '-')
@@ -542,8 +537,15 @@ function optionalGroup(input: unknown): 'conflict' | 'staged' | 'changes' | 'unt
 function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): Promise<boolean> {
   const args = ['file', 'diff', absFile, '--worktree', 'path:' + workspacePath, '--focus', '--json']
   if (staged) args.splice(3, 0, '--staged')
+  let command: ReturnType<typeof commandLine>
+  try {
+    command = commandLine(orcaCli(), args)
+  } catch {
+    return Promise.resolve(false)
+  }
   return new Promise((resolveDiff) => {
-    execFile(orcaCli(), args, { encoding: 'utf8', timeout: 15_000 }, (error, stdout) => {
+    const options = { encoding: 'utf8' as const, timeout: 15_000, windowsVerbatimArguments: command.windowsVerbatimArguments }
+    execFile(command.file, command.args, options, (error, stdout) => {
       if (error) return resolveDiff(false)
       try {
         const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { opened?: boolean } }
@@ -558,7 +560,7 @@ function openNativeDiff(workspacePath: string, absFile: string, staged: boolean)
 function orcaCli(): string {
   const configured = process.env.ORCA_CLI_COMMAND?.trim()
   if (configured && existsSync(configured)) return configured
-  const bin = process.platform === 'win32' ? 'orca.exe' : 'orca'
+  const bin = process.platform === 'win32' ? 'orca.cmd' : process.platform === 'linux' ? 'orca-ide' : 'orca'
   let dir = dirname(process.execPath)
   for (let i = 0; i < 8; i++) {
     for (const rel of [join('Resources', 'bin', bin), join('resources', 'bin', bin), join('bin', bin)]) {
@@ -569,7 +571,7 @@ function orcaCli(): string {
     if (parent === dir) break
     dir = parent
   }
-  return process.platform === 'linux' ? 'orca-ide' : bin
+  return bin
 }
 
 function discardList(input: unknown): { path: string; group: 'conflict' | 'staged' | 'changes' | 'untracked' }[] {
@@ -646,13 +648,14 @@ function field(input: unknown, key: string): string | undefined {
 
 async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve()
-  let release: () => void = () => {}
+  let release!: () => void
   const current = new Promise<void>((resolveLock) => {
     release = resolveLock
   })
   const chained = previous.then(() => current)
   locks.set(key, chained)
-  await previous.catch(() => {})
+  // Never rejects: every link only waits on a `current` that is always resolved.
+  await previous
   try {
     return await work()
   } catch (error) {
@@ -671,7 +674,7 @@ function writeClipboard(text: string): void {
       ? ok('pbcopy', [], text)
       : process.platform === 'win32'
         ? ok('clip', [], Buffer.from('\uFEFF' + text, 'utf16le'))
-        : ok('wl-copy', [], text) || ok('xclip', ['-selection', 'clipboard'], text)
+        : ok('wl-copy', [], text) || ok('xclip', ['-selection', 'clipboard'], text) || ok('xsel', ['--clipboard', '--input'], text)
   if (!copied) throw fail('internal', 'Could not copy.')
 }
 

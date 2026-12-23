@@ -3,7 +3,7 @@
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
 const GIT_TIMEOUT_MS = 30_000
@@ -36,7 +36,8 @@ export class GitError extends Error {
 
 export function isInside(root: string, target: string): boolean {
   const rel = relative(resolve(root), resolve(target))
-  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !rel.startsWith(sep))
+  // relative() returns an absolute path when the two sit on different Windows drives.
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
 }
 
 export function safeRepoFile(repo: string, file: string): string {
@@ -54,13 +55,15 @@ export function safeRepoFile(repo: string, file: string): string {
 
 export function workspaceRelative(workspace: string, repo: string, file: string): string {
   const abs = resolve(repo, safeRepoFile(repo, file))
-  let target = abs
+  let real = ''
   try {
-    target = realpathSync(abs)
+    real = realpathSync(abs)
   } catch {
-    // Missing files still open by their repo-relative path.
+    // Missing files still open by their repo-relative path; safeRepoFile already checked their parent.
   }
-  if (!isInside(workspace, abs) || !isInside(realpathSync(resolve(workspace)), target)) throw new GitError('File is outside the workspace.')
+  if (!isInside(workspace, abs) || (real && !isInside(realpathSync(resolve(workspace)), real))) {
+    throw new GitError('File is outside the workspace.')
+  }
   const rel = relative(resolve(workspace), abs)
   if (!rel || rel.startsWith('..')) throw new GitError('File is outside the workspace.')
   return rel.split(sep).join('/')
@@ -726,15 +729,11 @@ function hashRefTree(dir: string, hash: ReturnType<typeof createHash>): void {
   let entries
   try {
     entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    hash.update('|-')
-    return
-  }
-  try {
     const stat = lstatSync(dir)
     hash.update(`|${stat.ino}:${stat.mtimeMs}`)
   } catch {
     hash.update('|-')
+    return
   }
   entries.sort((a, b) => a.name.localeCompare(b.name))
   for (const entry of entries) {
@@ -886,7 +885,8 @@ function untrackedPatch(repo: string, files: ScmFile[]): string {
   const chunks: string[] = []
   for (const file of files) {
     if (file.group !== 'untracked') continue
-    const shown = gitAllowDiff(repo, ['diff', '--no-index', '--', '/dev/null', file.path])
+    // --no-index exits 1 when the files differ, which is always the case here.
+    const shown = spawnSync(gitBin(), ['-C', repo, 'diff', '--no-index', '--', '/dev/null', file.path], spawnOptions(GIT_TIMEOUT_MS, repo)).stdout
     chunks.push(shown || `diff --git a/${file.path} b/${file.path}\nnew file\n`)
     if (chunks.join('\n').length > 200_000) break
   }
@@ -902,8 +902,9 @@ let gitBinary = ''
 function gitBin(): string {
   if (gitBinary) return gitBinary
   // macOS /usr/bin/git is an xcrun shim that costs ~30 ms per spawn; the exec-path binary is the real git.
-  const exec = spawnSync('git', ['--exec-path'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }).stdout?.trim()
-  const real = exec ? join(exec, process.platform === 'win32' ? 'git.exe' : 'git') : ''
+  // Elsewhere keep the PATH git: Git for Windows' libexec git.exe needs the DLL path its wrapper sets up.
+  const exec = process.platform === 'darwin' ? spawnSync('git', ['--exec-path'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }).stdout?.trim() : ''
+  const real = exec ? join(exec, 'git') : ''
   gitBinary = real && existsSync(real) ? real : 'git'
   return gitBinary
 }

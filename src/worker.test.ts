@@ -1,10 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { DatabaseSync } from 'node:sqlite'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { nodeBin, useSettings } from './test-support'
 import * as main from './worker'
+
+// nodeBin adds .cmd on Windows, matching orca.cmd there.
+const ORCA_CLI = process.platform === 'linux' ? 'orca-ide' : 'orca'
 
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
@@ -117,12 +120,11 @@ test('opens a native diff for a changed file and the source file otherwise', asy
   try {
     initRepo(root)
     writeFileSync(join(root, 'README.md'), 'changed\n')
-    const stub = join(root, 'orca-stub')
     const log = join(root, 'orca-args.json')
-    writeFileSync(
-      stub,
-      `#!/usr/bin/env node
-const fs = require('fs')
+    process.env.ORCA_CLI_COMMAND = nodeBin(
+      root,
+      'orca-stub',
+      `const fs = require('fs')
 fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)))
 if (process.env.ORCA_DIFF_STUB_FAIL) {
   process.stdout.write(JSON.stringify({ ok: false }))
@@ -131,8 +133,6 @@ if (process.env.ORCA_DIFF_STUB_FAIL) {
 process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
 `
     )
-    chmodSync(stub, 0o755)
-    process.env.ORCA_CLI_COMMAND = stub
     const host = mockHost({
       results: {
         'workspace.readContext': {
@@ -242,6 +242,15 @@ test('caps a huge change list and still stages every untracked file', async () =
   }
 })
 
+test('restarts the status poll when activated again', async () => {
+  const host = mockHost({ results: { 'workspace.readContext': { workspaceId: null, branch: null, displayName: null, terminals: [] } } })
+  const first = await mountWorker(main, { host })
+  const second = await mountWorker(main, { host })
+  await second.deactivate()
+  await first.deactivate()
+  assert.equal(lastStatus(host, 'parent').visible, false)
+})
+
 test('marks SSH workspaces unsupported', async () => {
   const host = mockHost({
     results: {
@@ -269,6 +278,7 @@ test('marks SSH workspaces unsupported', async () => {
   const worker = await mountWorker(main, { host })
   const snap = await worker.request('scm.snapshot')
   assert.equal(snap.unsupported, 'SSH and WSL workspaces are not supported.')
+  await assert.rejects(worker.request('scm.repo', { path: '/home/me/repo' }), /SSH and WSL/)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
@@ -413,19 +423,10 @@ test('updates the status bar when the focused workspace changes', async () => {
 test('shows Chinese loading text for a zh language pack', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-status-zh-'))
   const dbDir = mkdtempSync(join(tmpdir(), 'scm-status-lang-'))
-  const dbPath = join(dbDir, 'profile-state.db')
   const previousDb = process.env.ORCA_PROFILE_DB
   try {
     initRepo(root)
-    const db = new DatabaseSync(dbPath)
-    db.exec('CREATE TABLE profile_state_documents (domain TEXT, payload TEXT)')
-    db.prepare('INSERT INTO profile_state_documents (domain, payload) VALUES (?, ?)').run(
-      'settings',
-      JSON.stringify({ uiLanguage: 'plugin:acme.zh-pack/zh' })
-    )
-    db.close()
-    process.env.ORCA_PROFILE_DB = dbPath
-    await new Promise((resolve) => setTimeout(resolve, 2100))
+    useSettings(dbDir, { uiLanguage: 'plugin:acme.zh-pack/zh' })
     const host = localWorkspaceHost(root)
     const worker = await mountWorker(main, { host })
     try {
@@ -452,3 +453,322 @@ function gitStatus(cwd: string): string {
 function lastStatus(host: ReturnType<typeof mockHost>, id: string): Record<string, unknown> {
   return host.callsOf('statusBar.update').filter((call) => (call as Record<string, unknown>).id === id).at(-1) as Record<string, unknown>
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('runs file, branch, commit and AI actions through the worker', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-actions-'))
+  const bare = mkdtempSync(join(tmpdir(), 'scm-actions-bare-'))
+  const settings = mkdtempSync(join(tmpdir(), 'scm-actions-settings-'))
+  try {
+    initRepo(root)
+    git(bare, ['init', '--bare', '-b', 'main'])
+    git(root, ['remote', 'add', 'origin', bare])
+    git(root, ['push', '-u', 'origin', 'main'])
+    const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
+    try {
+      const files = async () => (await worker.request('scm.repo', { path: root })).files.map((file) => `${file.group}:${file.path}`)
+      writeFileSync(join(root, 'a.txt'), 'a\n')
+      writeFileSync(join(root, 'b.txt'), 'b\n')
+      await worker.request('scm.stageAll', { path: root, files: ['a.txt'] })
+      await worker.request('scm.unstage', { path: root, file: 'a.txt' })
+      assert.deepEqual(await files(), ['untracked:a.txt', 'untracked:b.txt'])
+      await worker.request('scm.discardAll', { path: root, files: [{ path: 'a.txt', group: 'untracked' }] })
+      assert.deepEqual(await files(), ['untracked:b.txt'])
+      await worker.request('scm.discardAll', { path: root, groups: ['untracked'] })
+      assert.deepEqual(await files(), [])
+
+      writeFileSync(join(root, 'c.txt'), 'c\n')
+      await worker.request('scm.commit', { path: root, message: 'add c' })
+      const [head] = (await worker.request('scm.commits', { path: root, ref: 'main', skip: 0 })).commits
+      const hash = head?.hash ?? ''
+      assert.equal((await worker.request('scm.commitInfo', { path: root, hash })).message, 'add c')
+      assert.match((await worker.request('scm.patch', { path: root, hash })).patch, /c\.txt/)
+      await worker.request('scm.push', { path: root })
+      assert.equal(spawnSync('git', ['--git-dir', bare, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).stdout.trim(), 'add c')
+      await worker.request('scm.pull', { path: root })
+      await worker.request('scm.sync', { path: root })
+
+      await worker.request('scm.op', { path: root, op: 'createBranch', ref: 'main', name: 'topic' })
+      await worker.request('scm.checkout', { path: root, branch: 'main' })
+      await worker.request('scm.op', { path: root, op: 'deleteBranch', refs: ['topic'] })
+      assert.deepEqual((await worker.request('scm.repo', { path: root })).branches.map((branch) => branch.name), ['main'])
+
+      assert.deepEqual(await worker.request('scm.generateStop', { path: root }), { stopped: false })
+      useSettings(settings, { sourceControlAi: { enabled: false } })
+      await assert.rejects(worker.request('scm.generate', { path: root }), /disabled/)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bare, { recursive: true, force: true })
+    rmSync(settings, { recursive: true, force: true })
+  }
+})
+
+test('rejects malformed requests', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-bad-input-'))
+  try {
+    initRepo(root)
+    const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
+    try {
+      const cases: [string, Record<string, unknown>, RegExp][] = [
+        ['scm.stageAll', { files: [] }, /Missing file path/],
+        ['scm.stageAll', { groups: ['nope'] }, /Missing file group/],
+        ['scm.discardAll', { files: 'a.txt' }, /Missing file path/],
+        ['scm.discardAll', { files: [null] }, /Missing file path/],
+        ['scm.discardAll', { files: [{ path: '', group: 'staged' }] }, /Missing file path/],
+        ['scm.discardAll', { files: [{ path: 'a.txt', group: 'nope' }] }, /Missing file group/],
+        ['scm.open', { file: 'README.md', group: 'nope' }, /Missing file group/],
+        ['scm.checkout', {}, /Missing branch name/],
+        ['scm.checkout', { branch: 'main', kind: 'nope' }, /Cannot check out/],
+        ['scm.op', { op: 'deleteBranch', refs: [] }, /Invalid ref list/],
+        ['scm.op', { op: 'nope', ref: 'main' }, /Unknown git operation/],
+        ['scm.commits', { ref: 'main', skip: -1 }, /Invalid commit offset/],
+        ['scm.commitInfo', {}, /Missing commit/]
+      ]
+      for (const [name, input, error] of cases) {
+        await assert.rejects(worker.request(name as 'scm.repo', { path: root, ...input } as never), error)
+      }
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('shows a broken parent repository as ? in the status bar', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-broken-'))
+  try {
+    mkdirSync(join(root, '.git'))
+    const host = localWorkspaceHost(root)
+    const worker = await mountWorker(main, { host })
+    try {
+      const last = lastStatus(host, 'parent')
+      assert.equal(last.text, '?')
+      assert.match(String(last.tooltip), /^Parent repository: /)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('keeps the status bar going through host failures, focus races and a late parent repo', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'scm-status-flaky-'))
+  const other = mkdtempSync(join(tmpdir(), 'scm-status-flaky-other-'))
+  try {
+    mkdirSync(join(folder, 'child'))
+    initRepo(join(folder, 'child'))
+    let contextCalls = 0
+    let failContext = false
+    let failStatus = true
+    const host = mockHost({
+      results: {
+        'workspace.readContext': () => {
+          contextCalls++
+          if (failContext) throw hostError('unavailable', 'context down')
+          // The second read lands on another workspace, as if focus moved mid-refresh.
+          return { workspaceId: contextCalls === 2 ? 'ws2' : 'ws1', branch: 'main', displayName: 'demo', terminals: [] }
+        },
+        'workspace.list': {
+          workspaces: [
+            { id: 'ws1', kind: 'worktree', name: 'one', path: folder, branch: 'main', hostId: 'local' },
+            { id: 'ws2', kind: 'worktree', name: 'two', path: other, branch: 'main', hostId: 'local' }
+          ],
+          truncated: false
+        },
+        'statusBar.update': () => {
+          if (failStatus) throw hostError('unavailable', 'status down')
+          return {}
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      assert.equal(contextCalls > 2, true)
+      assert.equal(worker.logs.some((line) => line.includes('status down')), true)
+
+      failStatus = false
+      await worker.request('scm.snapshot')
+      initRepo(folder)
+      const context = { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] }
+      await worker.emit('workspace.changed', { context })
+      assert.equal(lastStatus(host, 'parent').text, 'main')
+
+      failContext = true
+      await worker.emit('workspace.changed', { context })
+      assert.equal(lastStatus(host, 'parent').visible, false)
+      assert.equal(worker.logs.some((line) => line.includes('context down')), true)
+
+      failContext = false
+      const before = contextCalls
+      await sleep(4200)
+      assert.equal(contextCalls > before, true)
+      assert.equal(lastStatus(host, 'parent').text, 'main')
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+    rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('does not paint the status bar while the parent repo is syncing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-busy-'))
+  try {
+    initRepo(root)
+    const context = { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] }
+    let gate: Promise<void> | null = null
+    let openGate = () => {}
+    const host = mockHost({
+      results: {
+        'workspace.readContext': async () => {
+          const wait = gate
+          gate = null
+          if (wait) await wait
+          return context
+        },
+        'workspace.list': {
+          workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }],
+          truncated: false
+        },
+        'statusBar.update': async (params: Record<string, unknown>) => {
+          if (/Loading|加载中/.test(String(params.text))) {
+            openGate()
+            await sleep(50)
+          }
+          return {}
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      gate = new Promise((resolve) => (openGate = resolve))
+      const changed = worker.emit('workspace.changed', { context })
+      while (gate) await sleep(0)
+      await worker.command('scm.syncParent')
+      await changed
+      assert.equal(lastStatus(host, 'parent').text, 'main')
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('takes the loading language from the system when Orca follows it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-status-system-lang-'))
+  const tools = mkdtempSync(join(tmpdir(), 'scm-status-tools-'))
+  const previous = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL, DB: process.env.ORCA_PROFILE_DB }
+  try {
+    initRepo(root)
+    useSettings(tools, {})
+    const host = localWorkspaceHost(root)
+    const worker = await mountWorker(main, { host })
+    try {
+      await worker.command('scm.syncParent')
+      // macOS asks `defaults` first; an empty answer falls through to the locale variables.
+      nodeBin(tools, 'defaults', '')
+      process.env.PATH = tools + delimiter + previous.PATH
+      process.env.LC_ALL = 'zh_CN.UTF-8'
+      await worker.command('scm.syncParent')
+      const loading = host
+        .callsOf('statusBar.update')
+        .map((call) => String((call as Record<string, unknown>).text))
+        .filter((text) => /Loading|加载中/.test(text))
+      assert.equal(loading.at(-1)?.endsWith('加载中…'), true)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    process.env.PATH = previous.PATH
+    if (previous.LC_ALL === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = previous.LC_ALL
+    if (previous.DB === undefined) delete process.env.ORCA_PROFILE_DB
+    else process.env.ORCA_PROFILE_DB = previous.DB
+    rmSync(root, { recursive: true, force: true })
+    rmSync(tools, { recursive: true, force: true })
+  }
+})
+
+test('finds the Orca CLI next to the app and falls back to the editor without one', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-open-cli-'))
+  const tools = mkdtempSync(join(tmpdir(), 'scm-open-cli-tools-'))
+  const previous = { cli: process.env.ORCA_CLI_COMMAND, execPath: process.execPath, PATH: process.env.PATH }
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    const log = join(tools, 'args.json')
+    const bin = join(tools, 'Orca.app', 'Contents', 'Resources', 'bin')
+    mkdirSync(bin, { recursive: true })
+    nodeBin(
+      bin,
+      ORCA_CLI,
+      `require('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)))
+process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))`
+    )
+    mkdirSync(join(tools, 'empty'))
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': {
+          workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }],
+          truncated: false
+        },
+        'editor.open': { opened: true }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    const open = () => worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' })
+    try {
+      process.env.ORCA_CLI_COMMAND = nodeBin(tools, 'not-json', `process.stdout.write('not json')`)
+      await open()
+      assert.equal(host.callsOf('editor.open').length, 1)
+
+      process.env.ORCA_CLI_COMMAND = join(tools, 'missing')
+      process.execPath = join(tools, 'Orca.app', 'Contents', 'MacOS', 'Orca')
+      await open()
+      assert.deepEqual(JSON.parse(readFileSync(log, 'utf8')).slice(0, 3), ['file', 'diff', join(root, 'README.md')])
+      assert.equal(host.callsOf('editor.open').length, 1)
+
+      process.execPath = '/nonexistent-orca-app/node'
+      process.env.PATH = join(tools, 'empty')
+      await open()
+      assert.equal(host.callsOf('editor.open').length, 2)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    if (previous.cli === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = previous.cli
+    process.execPath = previous.execPath
+    process.env.PATH = previous.PATH
+    rmSync(root, { recursive: true, force: true })
+    rmSync(tools, { recursive: true, force: true })
+  }
+})
+
+test('reports a missing clipboard tool on the other platforms', async () => {
+  const empty = mkdtempSync(join(tmpdir(), 'scm-copy-empty-'))
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const previousPath = process.env.PATH
+  const worker = await mountWorker(main, { host: mockHost({ results: {} }) })
+  try {
+    process.env.PATH = empty
+    for (const value of ['darwin', 'win32', 'linux'].filter((name) => name !== platform.value)) {
+      Object.defineProperty(process, 'platform', { ...platform, value })
+      await assert.rejects(worker.request('scm.copy', { text: 'x' }), /Could not copy/)
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    process.env.PATH = previousPath
+    await worker.deactivate()
+    rmSync(empty, { recursive: true, force: true })
+  }
+})

@@ -12,6 +12,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. No telemetry.
+- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on all three against the latest Orca release.
 
 ## Business problem
 
@@ -50,6 +51,8 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `src/panel.css`      | All panel styles, theme variables, animations                                                      |
 | `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
 | `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
+| `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
+| `.github/workflows/test.yml` | CI: validate + test on macOS, Ubuntu, Windows against the latest Orca release            |
 | `docs/images/`       | README / listing screenshots, made from a fake demo workspace only                                 |
 | `.orca/`             | Generated typings (`orca plugin types`), local screenshots, `demo-child` nested repo for manual testing — git-ignored |
 
@@ -76,7 +79,7 @@ Every mutation returns the fresh `ScmRepoDetail` and posts `scm.changed`.
 
 Baseline one poll (15 repos expanded, 40 dirty files each, + one commit list): **22.4 s → 0.22 s**. Keep it there:
 
-- **Never spawn `/usr/bin/git` directly.** On macOS it is an xcrun shim (~32 ms per spawn vs ~3 ms). `gitBin()` resolves the real binary once via `git --exec-path`; route every git call through `git()` / `gitAsync()` / `gitOk()`.
+- **Never spawn `/usr/bin/git` directly.** On macOS it is an xcrun shim (~32 ms per spawn vs ~3 ms). `gitBin()` resolves the real binary once via `git --exec-path` (macOS only; Windows and Linux use the PATH `git`); route every git call through `git()` / `gitAsync()` / `gitOk()`.
 - **Requests must not build a snapshot.** `requireLocalWorkspace` only resolves the workspace; `withRepo` checks against `knownRepos()` (30 s TTL, forced re-walk only when a path is unknown).
 - One `git status` per repo for summaries (upstream comes from the `-b` header); one `for-each-ref` for all refs. Do not add per-repo git calls to the poll path without measuring.
 - Icons are cached by basename; settings re-read at most every 2 s.
@@ -101,6 +104,12 @@ node --check src/panel.js
 ```
 
 `npx -p typescript tsc --noEmit -p .` reports missing `@types/node` (no `package.json` here); filter those out, anything else is real.
+
+Cross-platform rules (CI enforces them):
+
+- Paths: compare with `isInside()` (handles other Windows drives), never `startsWith('/')`; send repo-relative paths to the panel with `/`.
+- Child processes: `.cmd`/`.bat` programs (npm agent shims, Windows `orca.cmd`) go through `commandLine()` in `commit-ai.ts`; look binaries up with `findBinary()` (PATHEXT aware); stop process trees with `taskkill /T` on Windows. Orca's CLI is `orca` (macOS), `orca.cmd` (Windows), `orca-ide` (Linux).
+- Tests: fake executables via `nodeBin()`, never `#!/bin/sh` scripts; directory symlinks as `'junction'`; guard OS-only checks with `process.platform`.
 
 New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `panel.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
 
@@ -139,6 +148,15 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 - SSH / WSL workspaces are refused (`isLocalHost`); remote support is out of scope for now.
 - The ⋯ / right-click menus implement git operations only. Not implemented on purpose: worktrees (Orca owns them), PRs, AI changelog/explain, open on remote, all Compare/diff views, Share/Copy/Favorites, terminal, commit graph, search.
 - Chinese covers `zh*` locales with Simplified text only.
+
+## Platform differences (required for every feature)
+
+Every feature must account for platform differences at both the **host** level and the **OS** level. Do not assume "Orca on macOS" just because that is the local dev machine.
+
+- **Host:** Orca versions differ in plugin API (`pluginApi`, `engines.orca`), capabilities, the panel's Electron/Chromium version (`prompt()` is unavailable, for example), and workspace/editor APIs. Use only APIs present in `.orca/types`; when a capability is missing, degrade rather than break the panel. GUI-launched Orca has a different `PATH` / env than one launched from a terminal.
+- **OS:** macOS / Windows / Linux. `gitBin()` resolution must cover `git.exe` and per-OS install dirs (the xcrun shim is macOS-only). Paths go through `path.join` / `path.relative`; git output always uses `/`, so convert before passing paths to the host or `editor.open`. Account for case-insensitive file systems, CRLF / `core.autocrlf`, non-ASCII paths (`core.quotepath`), spawn argument quoting and length limits on Windows, and credential helpers / SSH agents per OS.
+- Local debug commands (`/Applications/Orca.app/...`) are for this machine only; do not bake them into code.
+- If a platform cannot be supported or verified, say so explicitly in the code (`shortcut:` comment) or under "Known ceilings" — never silently assume it works.
 
 ## Coding conventions for agents
 

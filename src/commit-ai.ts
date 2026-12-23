@@ -40,7 +40,7 @@ export async function generateCommitMessage(repo: string): Promise<string> {
 export function parseCommitMessage(raw: string): string {
   let text = raw.replace(/\r\n/g, '\n').trim()
   const fenced = text.match(/^```(?:\w+)?\n([\s\S]*?)\n```$/)
-  if (fenced) text = (fenced[1] ?? '').trim()
+  if (fenced) text = fenced[1]!.trim()
   const lines = text.split('\n')
   if (lines[0] && /^(here(?:'s| is)|commit message)\b/i.test(lines[0]) && lines[0].length < 48) lines.shift()
   return lines.join('\n').trim()
@@ -73,6 +73,7 @@ export function commitPrompt(branch: string, files: string, patch: string, extra
 }
 
 const running = new Map<string, ChildProcess>()
+const stopped = new WeakSet<ChildProcess>()
 
 export function stopCommitMessage(repo: string): boolean {
   const child = running.get(repo)
@@ -83,6 +84,12 @@ export function stopCommitMessage(repo: string): boolean {
 
 function terminate(child: ChildProcess): void {
   if (child.exitCode !== null) return
+  stopped.add(child)
+  if (process.platform === 'win32') {
+    // Agents run under cmd.exe on Windows; only a tree kill reaches the agent itself.
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => {})
+    return
+  }
   child.kill('SIGTERM')
   const timer = setTimeout(() => {
     if (child.exitCode === null) child.kill('SIGKILL')
@@ -122,7 +129,8 @@ export function agentSpec(agentId: string, model = '', agentArgs = ''): { binary
   return null
 }
 
-export function splitArgs(input: string): string[] {
+// Backslash escapes only off Windows, where it is the path separator.
+export function splitArgs(input: string, windows = process.platform === 'win32'): string[] {
   const args: string[] = []
   let current = ''
   let quote = ''
@@ -133,7 +141,7 @@ export function splitArgs(input: string): string[] {
       escaped = false
       continue
     }
-    if (char === '\\' && quote !== "'") {
+    if (char === '\\' && quote !== "'" && !windows) {
       escaped = true
       continue
     }
@@ -162,25 +170,51 @@ export function splitArgs(input: string): string[] {
 function firstAvailableAgent(): string {
   for (const id of ['cursor', 'claude', 'codex']) {
     const spec = agentSpec(id)
-    if (spec && binaryAvailable(spec.binary)) return id
+    if (spec && findBinary(spec.binary)) return id
   }
   return ''
 }
 
-function binaryAvailable(binary: string): boolean {
-  if (binary.includes('/') || binary.includes('\\')) return existsSync(binary)
-  const dirs = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH || '').split(delimiter)]
-  for (const dir of dirs) {
+// Where agent installers put binaries that a GUI-launched Orca may not have on PATH.
+function agentDirs(): string[] {
+  const home = homedir()
+  if (process.platform === 'win32') return [join(home, '.local', 'bin'), join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm')]
+  return [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+}
+
+/** Full path of an installed binary, searched like a shell would (PATHEXT on Windows); '' when missing. */
+export function findBinary(binary: string): string {
+  if (binary.includes('/') || binary.includes('\\')) return existsSync(binary) ? binary : ''
+  const pathExt = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+  const exts = process.platform !== 'win32' || pathExt.some((ext: string) => binary.toUpperCase().endsWith(ext.toUpperCase())) ? [''] : pathExt
+  for (const dir of [...(process.env.PATH || '').split(delimiter), ...agentDirs()]) {
     if (!dir) continue
-    const candidate = join(dir, binary + (process.platform === 'win32' ? '.exe' : ''))
-    try {
-      accessSync(candidate, constants.X_OK)
-      return true
-    } catch {
-      // keep looking
+    for (const ext of exts) {
+      const candidate = join(dir, binary + ext)
+      try {
+        accessSync(candidate, constants.X_OK)
+        return candidate
+      } catch {
+        // keep looking
+      }
     }
   }
-  return false
+  return ''
+}
+
+/**
+ * Windows runs .cmd/.bat files (npm's agent shims, Orca's CLI) only through cmd.exe. Every argument
+ * is quoted; quotes, % and line breaks are refused because cmd.exe would still interpret them.
+ */
+export function commandLine(file: string, args: string[]): { file: string; args: string[]; windowsVerbatimArguments?: true } {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args }
+  const parts = [file, ...args]
+  if (parts.some((part) => /["%\r\n]/.test(part))) throw new GitError('Cannot pass quotes, % or line breaks to a .cmd program.')
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/v:off', '/s', '/c', `"${parts.map((part) => `"${part}"`).join(' ')}"`],
+    windowsVerbatimArguments: true
+  }
 }
 
 function spawnText(binary: string, args: string[], repo: string, cwd: string, stdin: string): Promise<string> {
@@ -188,10 +222,12 @@ function spawnText(binary: string, args: string[], repo: string, cwd: string, st
     if (running.has(repo)) return reject(new GitError('A commit message is already being generated.'))
     let child: ChildProcess
     try {
-      child = spawn(binary, args, {
+      const command = commandLine(process.platform === 'win32' ? findBinary(binary) || binary : binary, args)
+      child = spawn(command.file, command.args, {
         cwd,
         env: agentEnv(),
-        stdio: ['pipe', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsVerbatimArguments: command.windowsVerbatimArguments
       })
     } catch (error) {
       return reject(new GitError(error instanceof Error ? error.message : String(error)))
@@ -229,7 +265,7 @@ function spawnText(binary: string, args: string[], repo: string, cwd: string, st
     child.on('close', (code, signal) => {
       running.delete(repo)
       if (timedOut) settle(new GitError('Commit message generation timed out.'))
-      else if (signal) settle(new GitError(STOPPED))
+      else if (signal || stopped.has(child)) settle(new GitError(STOPPED))
       else if (code !== 0) settle(new GitError((stderr || stdout || `${binary} failed`).trim()))
       else settle(null, stdout)
     })
@@ -241,10 +277,11 @@ function spawnText(binary: string, args: string[], repo: string, cwd: string, st
 export const STOPPED = 'Commit message generation stopped.'
 
 function agentEnv(): NodeJS.ProcessEnv {
-  const extra = [join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
+  // Windows spells it Path; a second PATH key would leave the child with two.
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
   return {
     ...process.env,
-    PATH: [process.env.PATH, ...extra].filter(Boolean).join(delimiter),
+    [pathKey]: [process.env.PATH, ...agentDirs()].filter(Boolean).join(delimiter),
     GIT_TERMINAL_PROMPT: '0'
   }
 }
