@@ -12,6 +12,7 @@ import {
   scanRepos,
   isInside,
   pushRepo,
+  syncRepo,
   readCommitFiles,
   readCommits,
   readCommitInfo,
@@ -22,6 +23,9 @@ import {
   safeRepoFile,
   stageFile,
   stageFiles,
+  stageGroups,
+  discardGroups,
+  readRepoAsync,
   unstageFile,
   summarizeRepos,
   workspaceRelative
@@ -64,7 +68,7 @@ test('finds a parent repo and a nested child repo', async () => {
   }
 })
 
-test('groups untracked files and commits staged work', () => {
+test('groups untracked files and commits staged work', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-status-'))
   try {
     initRepo(root)
@@ -87,6 +91,14 @@ test('groups untracked files and commits staged work', () => {
     assert.equal(detail.files.some((file) => file.path === 'README2.md' && file.group === 'staged'), true)
     assert.equal(detail.files.some((file) => file.path === 'README.md'), false)
     assert.equal(detail.branches.some((branch) => branch.name === 'main' && branch.current), true)
+    writeFileSync(join(root, 'other.txt'), 'o\n')
+    stageGroups(root, ['untracked'])
+    assert.equal(readRepo(root).files.some((file) => file.path === 'other.txt' && file.group === 'staged'), true)
+    const asyncDetail = await readRepoAsync(root)
+    assert.equal(asyncDetail.files.some((file) => file.path === 'other.txt' && file.group === 'staged'), true)
+    unstageFile(root, 'other.txt')
+    discardGroups(root, ['untracked'])
+    assert.equal(readRepo(root).files.some((file) => file.path === 'other.txt'), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -132,6 +144,10 @@ test('marks merge conflicts and keeps repo files inside the workspace', () => {
     assert.equal(detail.files.some((file) => file.path === 'README.md' && file.group === 'conflict' && file.label === 'C'), true)
     assert.equal(workspaceRelative(root, root, 'README.md'), 'README.md')
     assert.throws(() => safeRepoFile(root, '../secret'), /outside/)
+    symlinkSync('/etc/passwd', join(root, 'leak'))
+    assert.equal(safeRepoFile(root, 'leak'), 'leak')
+    assert.throws(() => workspaceRelative(root, root, 'leak'), /outside/)
+    assert.throws(() => commitRepo(root, 'nope'), /conflicts/)
     writeFileSync(join(root, 'README.md'), 'resolved\n')
     stageFile(root, 'README.md')
     runOp(root, 'continueMerge')
@@ -168,6 +184,17 @@ test('lists remotes, tags, stashes and commit files', () => {
     assert.equal(more, false)
     assert.equal(readCommitFiles(root, commits[0]?.hash ?? '').some((file) => file.path === 'README.md'), true)
     assert.equal(readCommitFiles(root, 'stash@{0}').some((file) => file.path === 'notes.txt'), true)
+    git(root, ['switch', '-c', 'feat'])
+    writeFileSync(join(root, 'feat.txt'), 'f\n')
+    git(root, ['add', 'feat.txt'])
+    git(root, ['commit', '-m', 'feat'])
+    git(root, ['switch', 'main'])
+    writeFileSync(join(root, 'main.txt'), 'm\n')
+    git(root, ['add', 'main.txt'])
+    git(root, ['commit', '-m', 'main'])
+    git(root, ['merge', '--no-ff', '-m', 'merge feat', 'feat'])
+    const mergeHash = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+    assert.equal(readCommitFiles(root, mergeHash).some((file) => file.path === 'feat.txt'), true)
     checkoutRef(root, 'v1', 'tag')
     const head = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' })
     assert.equal((head.stdout || '').trim(), 'HEAD')
@@ -207,6 +234,8 @@ test('does not discard, stage, or commit a nested repository from the parent', (
     const child = join(root, 'child')
     initRepo(child)
     writeFileSync(join(child, 'secret.txt'), 'keep\n')
+    git(child, ['add', 'secret.txt'])
+    git(child, ['commit', '-m', 'secret'])
     assert.throws(() => discardFile(root, 'child/', 'untracked'), /nested repository/)
     assert.equal(existsSync(join(child, '.git')), true)
     assert.equal(existsSync(join(child, 'secret.txt')), true)
@@ -216,6 +245,18 @@ test('does not discard, stage, or commit a nested repository from the parent', (
     commitRepo(root, 'add notes')
     const listed = spawnSync('git', ['ls-files', '-s'], { cwd: root, encoding: 'utf8' }).stdout
     assert.equal(listed.includes('child'), false)
+    assert.equal(existsSync(join(child, 'secret.txt')), true)
+    git(root, ['add', 'child'])
+    git(root, ['commit', '-m', 'track child'])
+    writeFileSync(join(child, 'secret.txt'), 'next\n')
+    git(child, ['commit', '-am', 'child next'])
+    assert.equal(readRepo(root).files.some((file) => file.path === 'child' || file.path === 'child/'), true)
+    assert.throws(() => discardFile(root, 'child', 'changes'), /nested repository/)
+    assert.throws(() => stageFile(root, 'child'), /nested repository/)
+    assert.throws(() => commitRepo(root, 'bump child'), /Nothing to commit/)
+    const recorded = spawnSync('git', ['ls-tree', 'HEAD', 'child'], { cwd: root, encoding: 'utf8' }).stdout
+    const childHead = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: child, encoding: 'utf8' }).stdout.trim()
+    assert.equal(recorded.includes(childHead), false)
     assert.equal(existsSync(join(child, 'secret.txt')), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -336,6 +377,9 @@ test('tracks change and ref tokens', () => {
     const beforeMove = readRepo(root)
     git(root, ['branch', '-f', 'feature/foo', 'HEAD'])
     assert.notEqual(readRepo(root).refsToken, beforeMove.refsToken)
+    const beforePick = readRepo(root)
+    writeFileSync(join(root, '.git', 'CHERRY_PICK_HEAD'), '0'.repeat(40) + '\n')
+    assert.notEqual(readRepo(root).refsToken, beforePick.refsToken)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -397,11 +441,18 @@ test('bounds repo discovery by depth and count and skips symlinks', () => {
     assert.equal(scanRepos(root, { maxDepth: 1 }).truncated, true)
     assert.deepEqual(findRepos(root, { maxRepos: 2 }), [root, a])
     assert.equal(scanRepos(root, { maxRepos: 2 }).truncated, true)
+    mkdirSync(join(root, 'empty'))
+    assert.equal(scanRepos(root, { maxDepth: 8, maxRepos: 5 }).truncated, false)
     assert.equal(scanRepos(root, { maxDepth: 8, maxRepos: 64 }).truncated, false)
     mkdirSync(join(root, 'src', 'features', 'auth', 'components'), { recursive: true })
     assert.equal(scanRepos(root).truncated, true)
     rmSync(join(c, 'd'), { recursive: true, force: true })
     assert.equal(scanRepos(root).truncated, false)
+    const nested = join(root, 'dist')
+    mkdirSync(join(nested, '.git'), { recursive: true })
+    mkdirSync(join(root, 'build', 'out'), { recursive: true })
+    assert.equal(findRepos(root).includes(nested), true)
+    assert.equal(findRepos(root).includes(join(root, 'build')), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outside, { recursive: true, force: true })
@@ -438,6 +489,60 @@ test('reads the branch of a repo with no commits yet', async () => {
     assert.equal(readRepo(root).files.some((file) => file.path === 'notes.txt' && file.group === 'untracked'), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('syncs a diverged branch and stops before push when merge conflicts', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-sync-'))
+  const bare = mkdtempSync(join(tmpdir(), 'scm-sync-bare-'))
+  const other = join(tmpdir(), 'scm-sync-other-' + Date.now())
+  try {
+    initRepo(root)
+    git(bare, ['init', '--bare', '-b', 'main'])
+    git(root, ['remote', 'add', 'origin', bare])
+    git(root, ['push', '-u', 'origin', 'main'])
+    git(root, ['clone', '--', bare, other])
+    git(other, ['config', 'user.email', 'git@example.test'])
+    git(other, ['config', 'user.name', 'Git Test'])
+    writeFileSync(join(other, 'remote.txt'), 'remote\n')
+    git(other, ['add', 'remote.txt'])
+    git(other, ['commit', '-m', 'remote'])
+    git(other, ['push'])
+    writeFileSync(join(root, 'local.txt'), 'local\n')
+    git(root, ['add', 'local.txt'])
+    git(root, ['commit', '-m', 'local'])
+    const diverged = (await summarizeRepos(root, [root]))[0]
+    assert.equal(diverged?.ahead, 1)
+    assert.equal(diverged?.behind, 0)
+    git(root, ['fetch'])
+    const fetched = (await summarizeRepos(root, [root]))[0]
+    assert.equal(fetched?.ahead, 1)
+    assert.equal(fetched?.behind, 1)
+    syncRepo(root)
+    const synced = (await summarizeRepos(root, [root]))[0]
+    assert.equal(synced?.ahead, 0)
+    assert.equal(synced?.behind, 0)
+    assert.equal(readRepo(root).files.length, 0)
+    git(other, ['pull'])
+    writeFileSync(join(other, 'README.md'), 'from remote\n')
+    git(other, ['commit', '-am', 'remote edit'])
+    git(other, ['push'])
+    writeFileSync(join(root, 'README.md'), 'from local\n')
+    git(root, ['commit', '-am', 'local edit'])
+    assert.throws(() => syncRepo(root), /Resolve conflicts before syncing/)
+    const conflicted = readRepo(root)
+    assert.equal(conflicted.operation, 'merge')
+    assert.equal(conflicted.files.some((file) => file.path === 'README.md' && file.group === 'conflict'), true)
+    const remoteTip = spawnSync('git', ['--git-dir', bare, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).stdout.trim()
+    assert.equal(remoteTip, 'remote edit')
+    assert.throws(() => syncRepo(root), /Finish the current git operation before syncing/)
+    runOp(root, 'abortMerge')
+    git(root, ['checkout', '--detach'])
+    assert.throws(() => syncRepo(root), /detached HEAD/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bare, { recursive: true, force: true })
+    rmSync(other, { recursive: true, force: true })
   }
 })
 
