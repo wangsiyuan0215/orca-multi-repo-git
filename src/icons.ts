@@ -313,6 +313,8 @@ const LUCIDE: Record<string, string> = {
   "chevrons-up-down": "<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>",
   "chevron-left": "<path d=\"m15 18-6-6 6-6\"/>",
   "square": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/>",
+  "play": "<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>",
+  "ban": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m4.9 4.9 14.2 14.2\"/>",
   "triangle-alert": "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4\"/><path d=\"M12 17h.01\"/>"
 }
 
@@ -367,6 +369,8 @@ export function chromeIcons(): Record<string, string> {
       'chevrons-up-down',
       'chevron-left',
       'square',
+      'play',
+      'ban',
       'triangle-alert'
     ].map((name) => [name, lucideSvg(name)])
   )
@@ -419,10 +423,15 @@ function cachedIcon(key: string, make: () => FileIcon): FileIcon {
 
 export function readOrcaSettings(): Record<string, unknown> {
   if (settingsCache && Date.now() - settingsCache.at < SETTINGS_TTL_MS) return settingsCache.value
-  settingsCache = { at: Date.now(), value: readSettingsFile() }
-  themeCache = null
-  iconCache.clear()
-  return settingsCache.value
+  const value = readSettingsFile()
+  const themeId = typeof value.pluginIconTheme === 'string' ? value.pluginIconTheme : ''
+  const previous = typeof settingsCache?.value.pluginIconTheme === 'string' ? settingsCache.value.pluginIconTheme : ''
+  settingsCache = { at: Date.now(), value }
+  if (themeId !== previous) {
+    themeCache = null
+    iconCache.clear()
+  }
+  return value
 }
 
 function readSettingsFile(): Record<string, unknown> {
@@ -456,6 +465,7 @@ function readTheme(id: string): Theme | null {
   if (!match) return null
   const pluginKey = match[1] ?? ''
   const themeId = match[2] ?? ''
+  if (!safePathPart(themeId)) return null
   const pluginRoot = installedPluginRoot(pluginKey)
   if (!pluginRoot) return null
   try {
@@ -525,21 +535,33 @@ function readThemeSvg(root: string, rel: string): string | null {
   const abs = resolve(root, rel)
   if ((abs !== root && !abs.startsWith(root + sep)) || !existsSync(abs)) return null
   try {
-    const svg = readFileSync(abs, 'utf8').trim()
-    if (!svg || svg.length > 64 * 1024) return null
-    if (!/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(svg)) return null
-    if (/<!DOCTYPE|<!ENTITY|<script/i.test(svg)) return null
-    return svg
+    return safeThemeSvg(readFileSync(abs, 'utf8'))
   } catch {
     return null
   }
 }
 
+export function safeThemeSvg(svg: string): string | null {
+  const text = svg.trim()
+  if (!text || text.length > 64 * 1024) return null
+  if (!/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(text)) return null
+  if (/<!DOCTYPE|<!ENTITY|<(?:script|foreignObject|iframe|embed|object|handler|set|animate|animateTransform)\b/i.test(text)) return null
+  if (/\son[a-z]+\s*=/i.test(text)) return null
+  if (/\b(?:href|xlink:href|src)\s*=\s*(['"]?)\s*(?:javascript:|https?:|data:|\/\/)/i.test(text)) return null
+  return text
+}
+
+function safePathPart(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)
+}
+
 function installedPluginRoot(pluginKey: string): string | null {
+  if (!safePathPart(pluginKey)) return null
   const dir = join(orcaSupport(), 'plugins', pluginKey)
   const pointer = join(dir, 'current')
   if (!existsSync(pointer)) return existsSync(join(dir, 'orca-plugin.json')) ? dir : null
   const hash = readFileSync(pointer, 'utf8').trim()
+  if (!safePathPart(hash)) return null
   const root = join(dir, hash)
   return existsSync(root) ? root : null
 }
