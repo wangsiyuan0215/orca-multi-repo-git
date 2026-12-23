@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.3.0 — 2026-12-23
+
+### Features
+
+- Clicking a changed file opens Orca's native diff.
+- Ahead/behind counts on a Changes repo are separate pull, push, or sync buttons; the branch name still opens checkout.
+- A merge, rebase, cherry-pick, revert, or patch apply in progress shows Continue and Abort as icons on the Changes banner and on the current branch row.
+- Sync fetches, merges a diverged upstream, then pushes.
+- Hovering a repo title in Changes shows that repo's remote URL.
+
+### Bug Fixes
+
+- Committing or syncing with unresolved conflicts is refused.
+- Parent discard, stage, or commit will not change a nested repository that Git tracks as a gitlink.
+- Opening a file follows symlinks and refuses targets outside the workspace.
+- Merge commits list the files they brought in.
+- A failed action refreshes the repo instead of leaving a stale list.
+- Repo paths that contain `|` still match the right commit list.
+- Icon themes cannot inject script or load remote content.
+
+### Improvements
+
+- AI commit messages run outside the repository, so generation is faster.
+- Expanding many repos stays responsive; a huge change list stays within the panel size limit.
+- Workspace scan skips generated folders unless that folder is itself a repo.
+- The panel reloads icons when the theme changes, without refetching them on every poll.
+
 ## 1.2.1 — 2026-12-23
 
 ### Improvements
