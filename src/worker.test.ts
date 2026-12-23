@@ -777,6 +777,7 @@ test('reports a missing clipboard tool on the other platforms', async () => {
     }
     // nodeBin's .cmd stubs are not found by spawnSync on Windows; the fallback order is the same everywhere.
     if (platform.value !== 'win32') {
+      Object.defineProperty(process, 'platform', platform)
       const out = join(empty, 'xsel.json')
       nodeBin(empty, 'xclip', 'process.exit(1)')
       nodeBin(
