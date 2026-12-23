@@ -128,6 +128,10 @@ export type GitOp =
   | 'stashApply'
   | 'stashPop'
   | 'stashDrop'
+  /** `ref` is the repo-relative file. */
+  | 'stashFile'
+  /** `ref` is the repo-relative file; appends it to the repo's root `.gitignore`. */
+  | 'ignoreFile'
   | 'forcePush'
   | 'revert'
   | 'abortMerge'
@@ -201,8 +205,10 @@ declare module 'orca' {
     'scm.commits': { input: { path: string; ref: string; skip?: number }; output: ScmCommitPage }
     'scm.commitFiles': { input: { path: string; hash: string }; output: ScmFile[] }
     'scm.commitInfo': { input: { path: string; hash: string }; output: ScmCommitInfo }
-    'scm.patch': { input: { path: string; hash: string }; output: { patch: string } }
+    'scm.patch': { input: { path: string; hash: string } | { path: string; file: string; group: FileGroup }; output: { patch: string } }
     'scm.open': { input: { path: string; file: string; group?: FileGroup }; output: { opened: true } }
+    /** Shows the file in Finder / File Explorer; Linux opens its folder. */
+    'scm.reveal': { input: { path: string; file: string }; output: { revealed: true } }
     'scm.copy': { input: { text: string }; output: { copied: true } }
     /** `views`: repo path → branch (local, or remote like `origin/x`) to show instead of the checked-out one. */
     'scm.actions': { input: { views?: Record<string, string>; fresh?: boolean }; output: ActionsSnapshot }

@@ -21,8 +21,10 @@ import {
   readCommitFiles,
   readCommitInfo,
   readCommits,
+  readFilePatch,
   readPatch,
   readRepoAsync,
+  safeRepoFile,
   discardFile,
   discardFiles,
   stageFile,
@@ -168,7 +170,19 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('scm.patch', async (input) => {
     const path = repoPath(input)
     const workspace = await requireLocalWorkspace(orca)
-    return withRepo(workspace, path, () => ({ patch: readPatch(path, hashOf(input)) }))
+    return withRepo(workspace, path, () => ({
+      patch: field(input, 'file') === undefined ? readPatch(path, hashOf(input)) : readFilePatch(path, filePath(input), groupOf(input))
+    }))
+  })
+
+  orca.panels.handle('scm.reveal', async (input) => {
+    const workspace = await requireLocalWorkspace(orca)
+    const path = repoPath(input)
+    const file = filePath(input)
+    return withRepo(workspace, path, () => {
+      revealPath(resolve(path, safeRepoFile(path, file)))
+      return { revealed: true as const }
+    })
   })
 
   orca.panels.handle('scm.actions', async (input) => {
@@ -700,6 +714,21 @@ async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
   } finally {
     release()
     if (locks.get(key) === chained) locks.delete(key)
+  }
+}
+
+function revealPath(abs: string): void {
+  let target = abs
+  while (!existsSync(target)) target = dirname(target)
+  const [bin, args]: [string, string[]] =
+    process.platform === 'darwin'
+      ? ['open', ['-R', target]]
+      : process.platform === 'win32'
+        ? ['explorer', [`/select,"${target}"`]]
+        : ['xdg-open', [target === abs ? dirname(abs) : target]]
+  // explorer exits 1 even after opening the folder, so only a failed launch counts.
+  if (spawnSync(bin, args, { stdio: 'ignore', timeout: 5_000, windowsVerbatimArguments: true }).error) {
+    throw fail('internal', 'Could not reveal the file.')
   }
 }
 

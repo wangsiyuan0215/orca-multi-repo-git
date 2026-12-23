@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -19,6 +19,7 @@ import {
   readCommitFiles,
   readCommits,
   readCommitInfo,
+  readFilePatch,
   readPatch,
   readRepo,
   runOp,
@@ -815,6 +816,34 @@ test('reads untracked drafts, stash pages, patches and paths that are gone', asy
     discardFile(root, 'scratch', 'untracked')
     assert.equal(existsSync(join(root, 'scratch')), false)
     assert.throws(() => discardFile(root, 'missing.txt', 'untracked'), /ENOENT/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('stashes, ignores and patches a single changed file', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-file-ops-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'README.md'), 'changed\n')
+    writeFileSync(join(root, 'staged.txt'), 'staged\n')
+    git(root, ['add', 'staged.txt'])
+    writeFileSync(join(root, 'new [1].txt'), 'new\n')
+    assert.match(readFilePatch(root, 'README.md', 'changes'), /\+changed/)
+    assert.match(readFilePatch(root, 'staged.txt', 'staged'), /\+staged/)
+    assert.match(readFilePatch(root, 'new [1].txt', 'untracked'), /\+new/)
+
+    runOp(root, 'stashFile', 'README.md', 'one file')
+    const after = readRepo(root)
+    assert.deepEqual(after.files.map((file) => file.path).sort(), ['new [1].txt', 'staged.txt'])
+    assert.equal(after.stashes[0]?.subject, 'On main: one file')
+
+    writeFileSync(join(root, '.gitignore'), 'dist')
+    runOp(root, 'ignoreFile', 'new [1].txt')
+    runOp(root, 'ignoreFile', 'new [1].txt')
+    assert.equal(readFileSync(join(root, '.gitignore'), 'utf8'), 'dist\n/new \\[1].txt\n')
+    assert.equal(readRepo(root).files.some((file) => file.path === 'new [1].txt'), false)
+    assert.throws(() => runOp(root, 'ignoreFile', '../x'), /outside the repository/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

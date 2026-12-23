@@ -131,6 +131,18 @@ const ZH = {
   'Copy SHA': '复制 SHA',
   'Copy Message': '复制消息',
   'Could not copy.': '无法复制。',
+  'Open Changes': '打开更改',
+  'Open File': '打开文件',
+  'Stage Changes': '暂存更改',
+  'Unstage Changes': '取消暂存更改',
+  'Stash Changes…': '储藏更改…',
+  'Add to .gitignore': '添加到 .gitignore',
+  'Reveal in Finder': '在访达中显示',
+  'Reveal in File Explorer': '在文件资源管理器中显示',
+  'Open Containing Folder': '打开所在文件夹',
+  'Could not reveal the file.': '无法显示该文件。',
+  'Copy Changes (Patch)': '复制更改（补丁）',
+  'Copy Relative Path': '复制相对路径',
   Unavailable: '不可用',
   'Pull Changes': '拉取更改',
   'Push Changes': '推送更改',
@@ -255,18 +267,23 @@ let pollDelay = POLL_MS
 
 orca.plugin.on('scm.changed', () => void refresh(true))
 orca.on('workspace.changed', () => void refresh(true))
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
-    pollDelay = POLL_MS
-    void refresh(false)
-  }
-  schedulePoll()
-})
-window.addEventListener('focus', () => {
+let wokeAt = 0
+// shortcut: Orca has no app-focus event for plugins and a frame only sees its own focus, so the
+// pointer entering the panel stands in for "came back to Orca"; switching back with the keyboard
+// is still caught by the next poll.
+function wake() {
+  if (Date.now() - wokeAt < 2000) return
+  wokeAt = Date.now()
   pollDelay = POLL_MS
   void refresh(false)
   schedulePoll()
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) wake()
+  else schedulePoll()
 })
+window.addEventListener('focus', wake)
+document.documentElement.addEventListener('mouseenter', wake)
 window.addEventListener('blur', schedulePoll)
 void refresh(true)
 schedulePoll()
@@ -513,6 +530,32 @@ async function loadRepo(path, token = refreshSeq) {
     state.repoErrors[path] = ''
   }
   return detail
+}
+
+function refreshAll() {
+  document.body.classList.add('refreshing')
+  return refresh(true).finally(() => document.body.classList.remove('refreshing'))
+}
+
+let repoLoads = 0
+
+async function refreshRepo(path) {
+  const token = refreshSeq
+  document.body.classList.toggle('loading', ++repoLoads > 0)
+  try {
+    const detail = await loadRepo(path, token)
+    const repo = state.snapshot?.repos.find((item) => item.path === path)
+    const current = detail.branches.find((branch) => branch.current)
+    if (repo && token === refreshSeq) {
+      Object.assign(repo, { token: detail.token, refsToken: detail.refsToken, dirty: detail.files.length + (detail.filesMore || 0) })
+      if (current) Object.assign(repo, { branch: current.name, upstream: current.upstream, ahead: current.ahead, behind: current.behind })
+    }
+  } catch (error) {
+    state.repoErrors[path] = error.message || String(error)
+  } finally {
+    document.body.classList.toggle('loading', --repoLoads > 0)
+  }
+  render(true)
 }
 
 async function loadCommits(key, more, token = refreshSeq) {
@@ -899,7 +942,7 @@ function pane(key, title, snapshot, body) {
         await saveUi()
         render(true)
       }),
-      spinBtn(t('Refresh'), () => refresh(true))
+      spinBtn(t('Refresh'), refreshAll, true)
     )
     const viewBtn = iconBtn(chrome('ellipsis'), t('View & Sort'), () => openMenu(viewBtn, viewSortMenu(snapshot)))
     viewBtn.setAttribute('aria-haspopup', 'menu')
@@ -920,7 +963,7 @@ function pane(key, title, snapshot, body) {
         actions.append(tab)
       }
     }
-    actions.append(spinBtn(t('Refresh repositories'), () => refresh(true)))
+    actions.append(spinBtn(t('Refresh repositories'), refreshAll, true))
   }
   head.append(actions)
   wrap.append(head)
@@ -1153,7 +1196,7 @@ function repoHead(repo, open, kind) {
     if (primary === 'sync') syncBtn.classList.add('primary')
     const stashBtn = iconBtn(chrome('download'), t('Stash All Changes…'), () => askStash(repo, stashBtn))
     stashBtn.disabled = !repo.dirty || Boolean(repo.error || state.repoErrors[repo.path] || commitBlocked(repo))
-    actions.append(syncBtn, stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refresh(true)), moreBtn(repo))
+    actions.append(syncBtn, stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refreshRepo(repo.path), true), moreBtn(repo))
   } else {
     const behind = repo.behind > 0
     if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
@@ -1379,7 +1422,7 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   row.className = 'file'
   row.style.paddingLeft = uniform
     ? 'calc(var(--indent) + var(--step) * ' + depth + ' + 8px)'
-    : 'calc(var(--indent) + ' + (22 + depth * 12 + (tree ? 16 : 0)) + 'px)'
+    : 'calc(var(--indent) + ' + ((tree ? 42 : 30) + depth * 12) + 'px)'
   const open = document.createElement('button')
   open.type = 'button'
   open.className = 'grow'
@@ -1415,6 +1458,8 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
       rowActions.append(iconBtn(chrome('plus'), t('Stage {0}', file.path), () => run(repo.path, 'scm.stage', { path: repo.path, file: file.path })))
     }
     row.append(rowActions)
+    selectable(row, 'c:' + repo.path + '|' + file.group + '|' + file.path)
+    row.addEventListener('contextmenu', (event) => openContextMenu(event, row, fileMenu(repo, file)))
   }
   return row
 }
@@ -1849,6 +1894,13 @@ function pickRef(repo, key, range) {
   render(true)
 }
 
+document.addEventListener('pointerdown', (event) => {
+  if (!state.selected.startsWith('c:') || menuContains(event.target) || confirmEl.contains(event.target)) return
+  if (event.target.closest?.('.file.selected')) return
+  state.selected = ''
+  for (const el of app.querySelectorAll('.file.selected')) el.classList.remove('selected')
+})
+
 function selectable(row, key) {
   if (state.selected === key) row.classList.add('selected')
   row.addEventListener('contextmenu', () => {
@@ -2243,6 +2295,36 @@ function repoMenu(repo) {
     { label: t('Refresh'), action: () => refresh(true) },
     '-',
     { label: t('Copy'), action: () => copyText(repo.name) }
+  ]
+}
+
+const REVEAL_LABEL = /Mac/.test(navigator.userAgent) ? 'Reveal in Finder' : /Windows/.test(navigator.userAgent) ? 'Reveal in File Explorer' : 'Open Containing Folder'
+
+function fileMenu(repo, file) {
+  const input = { path: repo.path, file: file.path }
+  const fail = (error) => {
+    state.error = error.message || String(error)
+    render(true)
+  }
+  const rel = repo.rel === '.' ? file.path : repo.rel.replaceAll('\\', '/') + '/' + file.path
+  return [
+    { label: t('Open Changes'), action: () => openFile(repo, file.path, file.group) },
+    { label: t('Open File'), disabled: file.label === 'D', action: () => openFile(repo, file.path) },
+    '-',
+    { label: t(file.group === 'untracked' ? 'Delete File' : 'Discard Changes'), action: () => discardFile(repo, file) },
+    file.group === 'staged'
+      ? { label: t('Unstage Changes'), action: () => run(repo.path, 'scm.unstage', input) }
+      : { label: t('Stage Changes'), action: () => run(repo.path, 'scm.stage', input) },
+    { label: t('Stash Changes…'), action: askOp(repo, 'stashFile', t('Stash message (optional)'), '', { ref: file.path }, true) },
+    { label: t('Add to .gitignore'), action: gitOp(repo, 'ignoreFile', { ref: file.path }) },
+    '-',
+    { label: t(REVEAL_LABEL), action: () => orca.plugin.request('scm.reveal', input).catch(fail) },
+    '-',
+    {
+      label: t('Copy Changes (Patch)'),
+      action: () => orca.plugin.request('scm.patch', { ...input, group: file.group }).then(({ patch }) => copyText(patch), fail)
+    },
+    { label: t('Copy Relative Path'), action: () => copyText(rel) }
   ]
 }
 
@@ -2775,9 +2857,10 @@ picker.addEventListener('keydown', (event) => {
   event.preventDefault()
 })
 
-function spinBtn(aria, handler) {
+function spinBtn(aria, handler, spinsWithAll) {
   const button = iconBtn(chrome('rotate-cw'), aria, handler)
   button.classList.add('spin')
+  button.classList.toggle('refresh', Boolean(spinsWithAll))
   return button
 }
 

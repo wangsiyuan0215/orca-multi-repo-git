@@ -203,7 +203,7 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
 
 test('refuses a copy request with no text', async () => {
   const worker = await mountWorker(main, { host: mockHost({ results: {} }) })
-  await assert.rejects(() => worker.request('scm.copy', {}), /Missing copy text/)
+  await assert.rejects(() => worker.request('scm.copy', {} as never), /Missing copy text/)
   await worker.deactivate()
 })
 
@@ -759,6 +759,52 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))`
     else process.env.ORCA_CLI_COMMAND = previous.cli
     process.execPath = previous.execPath
     process.env.PATH = previous.PATH
+    rmSync(root, { recursive: true, force: true })
+    rmSync(tools, { recursive: true, force: true })
+  }
+})
+
+test('reveals a changed file with each platform file manager and copies its patch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-reveal-'))
+  const tools = mkdtempSync(join(tmpdir(), 'scm-reveal-tools-'))
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const previousPath = process.env.PATH
+  const host = mockHost({
+    results: {
+      'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+      'workspace.list': { workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }], truncated: false }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    initRepo(root)
+    mkdirSync(join(root, 'src'))
+    writeFileSync(join(root, 'src', 'a.txt'), 'a\n')
+    assert.match((await worker.request('scm.patch', { path: root, file: 'src/a.txt', group: 'untracked' })).patch, /\+a/)
+    await assert.rejects(worker.request('scm.reveal', { path: root, file: '../x' }), /outside the repository/)
+    // nodeBin's .cmd stubs are not found by spawnSync on Windows; macOS and Linux cover every branch.
+    if (platform.value === 'win32') return
+    const out = join(tools, 'args.json')
+    for (const name of ['open', 'explorer', 'xdg-open']) {
+      nodeBin(tools, name, `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify([${JSON.stringify(name)}, ...process.argv.slice(2)]))`)
+    }
+    process.env.PATH = tools
+    const reveal = async (value: string, file: string) => {
+      Object.defineProperty(process, 'platform', { ...platform, value })
+      assert.deepEqual(await worker.request('scm.reveal', { path: root, file }), { revealed: true })
+      return JSON.parse(readFileSync(out, 'utf8'))
+    }
+    const real = (path: string) => join(root, path)
+    assert.deepEqual(await reveal('darwin', 'src/a.txt'), ['open', '-R', real('src/a.txt')])
+    assert.deepEqual(await reveal('win32', 'src/a.txt'), ['explorer', `/select,"${real('src/a.txt')}"`])
+    assert.deepEqual(await reveal('linux', 'src/a.txt'), ['xdg-open', real('src')])
+    assert.deepEqual(await reveal('linux', 'gone/b.txt'), ['xdg-open', root])
+    rmSync(join(tools, 'xdg-open'))
+    await assert.rejects(worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), /Could not reveal/)
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    process.env.PATH = previousPath
+    await worker.deactivate()
     rmSync(root, { recursive: true, force: true })
     rmSync(tools, { recursive: true, force: true })
   }

@@ -2,7 +2,7 @@
 // checked against the current workspace scan.
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
@@ -433,6 +433,8 @@ export const GIT_OPS: readonly GitOp[] = [
   'stashApply',
   'stashPop',
   'stashDrop',
+  'stashFile',
+  'ignoreFile',
   'forcePush',
   'revert',
   'abortMerge',
@@ -452,6 +454,11 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
     git(repo, ['stash', 'push', '--include-untracked', ...(name.trim() ? ['-m', name.trim()] : [])])
     return
   }
+  if (op === 'stashFile') {
+    git(repo, ['stash', 'push', '--include-untracked', ...(name.trim() ? ['-m', name.trim()] : []), '--', safeRepoFile(repo, ref)])
+    return
+  }
+  if (op === 'ignoreFile') return ignoreFile(repo, safeRepoFile(repo, ref))
   if (op === 'forcePush') {
     git(repo, ['push', '--force-with-lease'], PULL_TIMEOUT_MS)
     return
@@ -562,6 +569,21 @@ function parseLog(raw: string): ScmCommit[] {
       }
     })
     .filter((commit) => commit.hash)
+}
+
+function ignoreFile(repo: string, file: string): void {
+  // Anchored to the repo root; glob characters and a trailing space are escaped so only this path matches.
+  const line = '/' + file.replace(/[\\*?[]/g, '\\$&').replace(/ $/, '\\ ')
+  const target = join(repo, '.gitignore')
+  const old = existsSync(target) ? readFileSync(target, 'utf8') : ''
+  if (old.split(/\r?\n/).includes(line)) return
+  appendFileSync(target, (old && !old.endsWith('\n') ? '\n' : '') + line + '\n')
+}
+
+export function readFilePatch(repo: string, file: string, group: ScmFile['group']): string {
+  const path = safeRepoFile(repo, file)
+  if (group === 'untracked') return untrackedPatch(repo, [{ path, group }])
+  return git(repo, group === 'staged' ? ['diff', '--cached', '--', path] : ['diff', '--', path])
 }
 
 export function readPatch(repo: string, hash: string): string {
@@ -893,7 +915,7 @@ async function gitAllowDiffAsync(repo: string, args: string[]): Promise<string> 
   }
 }
 
-function untrackedPatch(repo: string, files: ScmFile[]): string {
+function untrackedPatch(repo: string, files: Pick<ScmFile, 'path' | 'group'>[]): string {
   const chunks: string[] = []
   for (const file of files) {
     if (file.group !== 'untracked') continue

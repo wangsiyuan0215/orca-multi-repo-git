@@ -164,6 +164,40 @@ textarea:focus-visible {
     transform: scaleX(0);
   }
 }
+#progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#progress::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 60%;
+  background: linear-gradient(90deg, transparent, var(--orca-primary) 70%, transparent);
+  animation: scm-progress 1.4s ease-in-out infinite;
+}
+/* The delay keeps instant git calls from flashing the bar. */
+body.busy #progress,
+body.loading #progress {
+  opacity: 1;
+  transition-delay: 0.15s;
+}
+@keyframes scm-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(170%);
+  }
+}
 #app {
   flex: 1;
   min-height: 0;
@@ -309,6 +343,7 @@ textarea:focus-visible {
 .folder:hover {
   background: var(--scm-hover);
 }
+.file.selected,
 .ref.selected,
 .commit.selected {
   --scm-selected-line: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 26%);
@@ -1302,7 +1337,8 @@ textarea:focus {
 .branch-repo:hover .head-actions {
   animation: scm-fade 120ms ease-out;
 }
-body.busy .spin svg,
+/* Only a clicked "refresh all" spins every repo refresh; sync and single-repo refresh spin alone. */
+body.refreshing .spin.refresh svg,
 .pending.spin svg {
   animation: scm-spin 0.8s linear infinite;
 }
@@ -1336,5 +1372,8 @@ button.pending.net:not(.spin)::before {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+  #progress::before {
+    width: 100%;
   }
 }
