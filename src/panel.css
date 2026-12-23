@@ -7,7 +7,7 @@
   /* Orca has no success token, so push green is picked per color scheme. */
   --scm-ahead: #1a7f37;
   --scm-running: #9a6700;
-  --scm-behind: var(--orca-destructive);
+  --scm-behind: #db7c26;
   /* Deeper than --scm-behind so a deleted upstream does not read as "has updates". */
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 35%);
   --scm-hover: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 7%);
@@ -16,6 +16,7 @@
   color-scheme: dark;
   --scm-ahead: #3fb950;
   --scm-running: #d29922;
+  --scm-behind: #f0a05a;
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 30%);
 }
 html,
@@ -481,7 +482,7 @@ textarea:focus-visible {
   color: var(--scm-ahead);
 }
 .op-actions .icon.abort {
-  color: var(--scm-behind);
+  color: var(--orca-destructive);
 }
 .op-actions .icon.continue:hover {
   background: var(--orca-secondary);
@@ -489,7 +490,7 @@ textarea:focus-visible {
 }
 .op-actions .icon.abort:hover {
   background: var(--orca-secondary);
-  color: var(--scm-behind);
+  color: var(--orca-destructive);
 }
 .commit-box {
   position: relative;
