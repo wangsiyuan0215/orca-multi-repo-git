@@ -10,7 +10,7 @@
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "Multi-Repo Git in the dark theme: changes and commit for several repos, beside a branch right-click menu."
+    "alt": "Multi-Repo Git hero: the panel listing nested repos, with a branch right-click menu."
   },
   "screenshots": [
     {
