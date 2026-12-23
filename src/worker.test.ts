@@ -63,6 +63,7 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     assert.equal(detail.files[0]?.group, 'untracked')
     assert.equal(Object.hasOwn(detail, 'filesMore'), false)
     assert.equal(typeof detail.icons?.[detail.files[0]?.iconId ?? '']?.svg, 'string')
+    assert.equal(detail.remoteUrl, '')
     assert.equal(Array.isArray(detail.remotes), true)
     assert.equal(Array.isArray(detail.tags), true)
     assert.equal(Array.isArray(detail.stashes), true)

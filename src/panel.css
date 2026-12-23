@@ -935,7 +935,7 @@ button.sync-count:hover {
 #tip {
   position: fixed;
   z-index: 20;
-  max-width: 240px;
+  max-width: min(420px, calc(100vw - 8px));
   padding: 3px 6px;
   border-radius: 4px;
   background: var(--orca-foreground);
@@ -943,9 +943,7 @@ button.sync-count:hover {
   font-size: 11px;
   line-height: 16px;
   pointer-events: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 #tip[hidden],
 #card[hidden] {

@@ -18,6 +18,7 @@ const ZH = {
   'No changes': '没有更改',
   '{0} more files': '还有 {0} 个文件',
   'No remote branches': '没有远程分支',
+  'No remote': '没有远程仓库',
   'No tags': '没有标签',
   'No stashes': '没有储藏',
   'No branches yet': '还没有分支',
@@ -843,6 +844,7 @@ function repoHead(repo, open, kind) {
   name.className = 'repo-name'
   name.textContent = repo.name
   toggleBtn.append(twist(open, kind + ':' + repo.path), iconSpan('repo-icon', chrome('folder-git-2')), name)
+  if (kind === 'c') bindRepoRemoteTip(name, repo)
   const repoError = repo.error || state.repoErrors[repo.path]
   if (repoError) {
     const flag = document.createElement('span')
@@ -1460,6 +1462,32 @@ async function openFile(repo, file, group) {
 }
 
 const tip = document.getElementById('tip')
+
+function bindRepoRemoteTip(el, repo) {
+  let seq = 0
+  const show = async () => {
+    const token = ++seq
+    let url = state.details[repo.path]?.remoteUrl
+    if (url === undefined) {
+      try {
+        await loadRepo(repo.path)
+      } catch {
+        return
+      }
+      url = state.details[repo.path]?.remoteUrl
+    }
+    if (token !== seq || !el.isConnected) return
+    showTip(el, url || t('No remote'))
+  }
+  const hide = () => {
+    seq++
+    hideTip()
+  }
+  el.addEventListener('mouseenter', () => void show())
+  el.addEventListener('focus', () => void show())
+  el.addEventListener('mouseleave', hide)
+  el.addEventListener('blur', hide)
+}
 
 function bindTip(button, label) {
   button.setAttribute('aria-label', label)

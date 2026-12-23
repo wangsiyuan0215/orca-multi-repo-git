@@ -171,11 +171,13 @@ test('lists remotes, tags, stashes and commit files', () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-refs-'))
   try {
     initRepo(root)
+    git(root, ['remote', 'add', 'origin', 'https://user:secret@example.test/demo.git'])
     git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
     git(root, ['tag', 'v1'])
     writeFileSync(join(root, 'notes.txt'), 'n\n')
     git(root, ['stash', 'push', '-u', '-m', 'wip notes'])
     const detail = readRepo(root)
+    assert.equal(detail.remoteUrl, 'https://example.test/demo.git')
     assert.equal(detail.remotes.some((item) => item.name === 'origin/main'), true)
     assert.equal(detail.tags.some((item) => item.name === 'v1'), true)
     assert.equal(detail.stashes[0]?.name, 'stash@{0}')

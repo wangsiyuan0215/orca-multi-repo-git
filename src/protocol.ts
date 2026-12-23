@@ -93,6 +93,7 @@ export type ScmRepoDetail = {
   files: ScmFile[]
   filesMore?: number
   icons?: Record<string, ScmIcon>
+  remoteUrl: string
   branches: ScmBranch[]
   remotes: ScmRef[]
   tags: ScmRef[]

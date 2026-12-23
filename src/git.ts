@@ -177,23 +177,31 @@ export async function summarizeRepos(
 }
 
 export function readRepo(path: string): ScmRepoDetail {
-  return assembleRepo(path, readStatus(path), parseRefs(git(path, REF_FORMAT)), parseStashes(gitAllowDiff(path, STASH_ARGS)))
+  return assembleRepo(
+    path,
+    readStatus(path),
+    parseRefs(git(path, REF_FORMAT)),
+    parseStashes(gitAllowDiff(path, STASH_ARGS)),
+    gitAllowDiff(path, ['remote', '-v'])
+  )
 }
 
 export async function readRepoAsync(path: string): Promise<ScmRepoDetail> {
-  const [raw, refsRaw, stashRaw] = await Promise.all([
+  const [raw, refsRaw, stashRaw, remoteRaw] = await Promise.all([
     gitAsync(path, STATUS_ARGS),
     gitAsync(path, REF_FORMAT),
-    gitAllowDiffAsync(path, STASH_ARGS)
+    gitAllowDiffAsync(path, STASH_ARGS),
+    gitAllowDiffAsync(path, ['remote', '-v'])
   ])
-  return assembleRepo(path, parseStatus(raw, path), parseRefs(refsRaw), parseStashes(stashRaw))
+  return assembleRepo(path, parseStatus(raw, path), parseRefs(refsRaw), parseStashes(stashRaw), remoteRaw)
 }
 
 function assembleRepo(
   path: string,
   status: Status,
   refs: { branches: ScmBranch[]; remotes: ScmRef[]; tags: ScmRef[] },
-  stashes: ScmStash[]
+  stashes: ScmStash[],
+  remoteRaw: string
 ): ScmRepoDetail {
   return {
     path,
@@ -201,9 +209,21 @@ function assembleRepo(
     refsToken: readRefsToken(path),
     operation: readOperation(path),
     files: status.files,
+    remoteUrl: pickRemoteUrl(remoteRaw, status.upstream),
     ...refs,
     stashes
   }
+}
+
+function pickRemoteUrl(listed: string, upstream: string | null): string {
+  const fetch = new Map<string, string>()
+  for (const line of listed.split('\n')) {
+    const match = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line)
+    if (match?.[1] && match[2]) fetch.set(match[1], match[2])
+  }
+  const prefer = upstream?.includes('/') ? upstream.slice(0, upstream.indexOf('/')) : ''
+  const url = (prefer && fetch.get(prefer)) || fetch.get('origin') || fetch.values().next().value || ''
+  return url.replace(/^(https?:\/\/)[^/@\s]+@/i, '$1')
 }
 
 async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
