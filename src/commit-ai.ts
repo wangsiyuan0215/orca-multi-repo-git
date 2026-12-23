@@ -1,7 +1,7 @@
 // Generate a commit message with the same Source Control AI settings Orca uses.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { accessSync, constants, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { readCommitDraft, GitError } from './git'
 import { readOrcaSettings } from './icons'
@@ -90,15 +90,21 @@ function terminate(child: ChildProcess): void {
   timer.unref?.()
 }
 
-async function runAgent(agentId: string, model: string, agentArgs: string, prompt: string, cwd: string, custom: string): Promise<string> {
+async function runAgent(agentId: string, model: string, agentArgs: string, prompt: string, repo: string, custom: string): Promise<string> {
   if (agentId === 'custom') {
     const [binary, ...args] = splitArgs(custom)
     if (!binary) throw new GitError('Custom commit-message command is empty.')
-    return spawnText(binary, args, cwd, prompt)
+    return spawnText(binary, args, repo, repo, prompt)
   }
   const spec = agentSpec(agentId, model, agentArgs)
   if (!spec) throw new GitError(`Commit message AI agent "${agentId}" is not supported by this plugin.`)
-  return spawnText(spec.binary, spec.args, cwd, prompt)
+  // shortcut: cursor-agent treats cwd as the workspace and may spend tool calls on repo rules; the patch is already in the prompt
+  const cwd = mkdtempSync(join(tmpdir(), 'mrg-ai-'))
+  try {
+    return await spawnText(spec.binary, spec.args, repo, cwd, prompt)
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
 }
 
 // Mirrors Orca's agent registry (buildArgs) for the agents that print plain text on stdin input.
@@ -177,9 +183,9 @@ function binaryAvailable(binary: string): boolean {
   return false
 }
 
-function spawnText(binary: string, args: string[], cwd: string, stdin: string): Promise<string> {
+function spawnText(binary: string, args: string[], repo: string, cwd: string, stdin: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (running.has(cwd)) return reject(new GitError('A commit message is already being generated.'))
+    if (running.has(repo)) return reject(new GitError('A commit message is already being generated.'))
     let child: ChildProcess
     try {
       child = spawn(binary, args, {
@@ -190,7 +196,7 @@ function spawnText(binary: string, args: string[], cwd: string, stdin: string): 
     } catch (error) {
       return reject(new GitError(error instanceof Error ? error.message : String(error)))
     }
-    running.set(cwd, child)
+    running.set(repo, child)
     let stdout = ''
     let stderr = ''
     let settled = false
@@ -202,9 +208,10 @@ function spawnText(binary: string, args: string[], cwd: string, stdin: string): 
       if (error) reject(error)
       else resolve(value)
     }
+    let timedOut = false
     timer = setTimeout(() => {
+      timedOut = true
       terminate(child)
-      settle(new GitError('Commit message generation timed out.'))
     }, GENERATE_TIMEOUT_MS)
     timer.unref?.()
     child.stdout?.setEncoding('utf8')
@@ -216,12 +223,13 @@ function spawnText(binary: string, args: string[], cwd: string, stdin: string): 
       stderr += chunk
     })
     child.on('error', (error) => {
-      running.delete(cwd)
+      running.delete(repo)
       settle(new GitError(error.message))
     })
     child.on('close', (code, signal) => {
-      running.delete(cwd)
-      if (signal) settle(new GitError(STOPPED))
+      running.delete(repo)
+      if (timedOut) settle(new GitError('Commit message generation timed out.'))
+      else if (signal) settle(new GitError(STOPPED))
       else if (code !== 0) settle(new GitError((stderr || stdout || `${binary} failed`).trim()))
       else settle(null, stdout)
     })
