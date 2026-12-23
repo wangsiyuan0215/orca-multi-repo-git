@@ -144,7 +144,7 @@ Rules:
 
 ## Publish
 
-Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plugin` (lists it on onorca.dev). Release = bump `version` + CHANGELOG section in one commit, push, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. `$O plugin release-entry .` prints the community-catalog entry (`stablyai/orca-community-plugins`) for the committed HEAD. Commits use the personal email `siyuan0215@gmail.com` (repo-local git config).
+Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plugin` (lists it on onorca.dev). Release = bump `version` + CHANGELOG section in one commit, push, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. The community catalog (`stablyai/orca-community-plugins`) is generated from the `orca-plugin` topic and picks up new tags by itself; never open a PR there. `$O plugin release-entry .` only previews the entry it will list for the committed HEAD. Commits use the personal email `siyuan0215@gmail.com` (repo-local git config).
 
 **Release constraint (required before every publish):**
 
