@@ -2,8 +2,41 @@
   "manifestVersion": 2,
   "id": "multi-repo-git",
   "name": "Multi-Repo Git",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel.",
+  "author": { "name": "wangsiyuan0215" },
+  "repository": "https://github.com/wangsiyuan0215/orca-multi-repo-git",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "Multi-Repo Git in the dark theme: changes and commit for several repos, beside a branch right-click menu."
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-light.png",
+      "alt": "The panel in the light theme: changes and commit for nested repos, beside a commit hover card with author, message and line stats.",
+      "caption": "Every repo, one panel",
+      "theme": "light"
+    },
+    {
+      "path": "media/screenshot-dark.png",
+      "alt": "The same overview in the dark theme, beside a branch right-click menu.",
+      "caption": "The same panel in dark theme",
+      "theme": "dark"
+    },
+    {
+      "path": "media/screenshot-hover.png",
+      "alt": "A commit hover card showing the author, full message, refs and line stats.",
+      "caption": "Commit details on hover",
+      "theme": "light"
+    },
+    {
+      "path": "media/screenshot-menus.png",
+      "alt": "A repo right-click menu with fetch, pull, push and stash, beside a branch right-click menu with merge, rebase and checkout.",
+      "caption": "Git actions on right-click"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.291"
   },
