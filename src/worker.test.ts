@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { findBinary } from './commit-ai'
 import { nodeBin, useSettings } from './test-support'
 import * as main from './worker'
 
@@ -713,7 +714,11 @@ test('finds the Orca CLI next to the app and falls back to the editor without on
       `require('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)))
 process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))`
     )
-    mkdirSync(join(tools, 'empty'))
+    // A PATH with git but no Orca CLI: off macOS the worker finds git through PATH on every spawn.
+    const git = findBinary('git')
+    const gitOnly = join(tools, 'git-only')
+    mkdirSync(gitOnly)
+    if (process.platform !== 'win32') symlinkSync(git, join(gitOnly, 'git'))
     const host = mockHost({
       results: {
         'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
@@ -738,7 +743,7 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))`
       assert.equal(host.callsOf('editor.open').length, 1)
 
       process.execPath = '/nonexistent-orca-app/node'
-      process.env.PATH = join(tools, 'empty')
+      process.env.PATH = process.platform === 'win32' ? dirname(git) : gitOnly
       await open()
       assert.equal(host.callsOf('editor.open').length, 2)
     } finally {
