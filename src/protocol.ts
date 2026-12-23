@@ -36,6 +36,7 @@ export type ScmBranch = {
   upstream: string | null
   ahead: number
   behind: number
+  gone?: boolean
   committedAt: number | null
   pushRemote?: string | null
   pushRef?: string | null
@@ -119,6 +120,7 @@ export type GitOp =
   | 'reset'
   | 'renameBranch'
   | 'deleteBranch'
+  | 'forceDeleteBranch'
   | 'createBranch'
   | 'createTag'
   | 'deleteTag'
@@ -156,7 +158,7 @@ declare module 'orca' {
     'scm.fetch': { input: { path: string }; output: ScmRepoDetail }
     'scm.push': { input: { path: string; branch?: string }; output: ScmRepoDetail }
     'scm.sync': { input: { path: string }; output: ScmRepoDetail }
-    'scm.op': { input: { path: string; op: GitOp; ref?: string; name?: string }; output: ScmRepoDetail }
+    'scm.op': { input: { path: string; op: GitOp; ref?: string; refs?: string[]; name?: string }; output: ScmRepoDetail }
     'scm.checkout': { input: { path: string; branch: string; kind?: RefKind }; output: ScmRepoDetail }
     'scm.commits': { input: { path: string; ref: string; skip?: number }; output: ScmCommitPage }
     'scm.commitFiles': { input: { path: string; hash: string }; output: ScmFile[] }

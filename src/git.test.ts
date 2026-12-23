@@ -19,6 +19,7 @@ import {
   readPatch,
   readRepo,
   runOp,
+  runOps,
   discardFile,
   safeRepoFile,
   stageFile,
@@ -562,6 +563,41 @@ test('reads the upstream branch and ahead count', async () => {
     const summary = (await summarizeRepos(root, [root]))[0]
     assert.equal(summary?.upstream, 'origin/main')
     assert.equal(summary?.ahead, 1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(bare, { recursive: true, force: true })
+  }
+})
+
+test('flags gone upstreams and runs batch ref operations', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-batch-'))
+  const bare = mkdtempSync(join(tmpdir(), 'scm-batch-bare-'))
+  try {
+    initRepo(root)
+    git(bare, ['init', '--bare'])
+    git(root, ['remote', 'add', 'origin', bare])
+    git(root, ['push', '-u', 'origin', 'main'])
+    git(root, ['branch', 'a'])
+    git(root, ['branch', 'b'])
+    git(root, ['push', '-u', 'origin', 'a', 'b'])
+    git(root, ['push', 'origin', '--delete', 'a'])
+    git(root, ['fetch', '--prune'])
+    let branches = readRepo(root).branches
+    assert.equal(branches.find((branch) => branch.name === 'a')?.gone, true)
+    assert.equal(branches.find((branch) => branch.name === 'b')?.gone, false)
+    git(root, ['switch', '-c', 'c'])
+    git(root, ['commit', '--allow-empty', '-m', 'unmerged'])
+    git(root, ['switch', 'main'])
+    assert.throws(() => runOps(root, 'deleteBranch', ['a', 'c', 'b']), /c:/)
+    assert.deepEqual(readRepo(root).branches.map((branch) => branch.name), ['main', 'c'])
+    runOps(root, 'forceDeleteBranch', ['c'])
+    for (const name of ['one', 'two', 'three']) {
+      writeFileSync(join(root, name), name)
+      runOp(root, 'stash', '', name)
+    }
+    runOps(root, 'stashDrop', ['stash@{0}', 'stash@{2}'])
+    assert.deepEqual(readRepo(root).stashes.map((stash) => stash.subject.endsWith('two')), [true])
+    assert.throws(() => runOps(root, 'merge', ['main']), /several refs/)
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })

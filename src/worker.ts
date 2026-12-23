@@ -17,6 +17,7 @@ import {
   pullRepo,
   pushRepo,
   runOp,
+  runOps,
   readCommitFiles,
   readCommitInfo,
   readCommits,
@@ -137,9 +138,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     mutate(orca, repoPath(input), () => pushRepo(repoPath(input), field(input, 'branch')))
   )
   orca.panels.handle('scm.sync', async (input) => mutate(orca, repoPath(input), () => syncRepo(repoPath(input))))
-  orca.panels.handle('scm.op', async (input) =>
-    mutate(orca, repoPath(input), () => runOp(repoPath(input), opOf(input), field(input, 'ref'), field(input, 'name')))
-  )
+  orca.panels.handle('scm.op', async (input) => {
+    const refs = refsOf(input)
+    return mutate(orca, repoPath(input), () =>
+      refs ? runOps(repoPath(input), opOf(input), refs) : runOp(repoPath(input), opOf(input), field(input, 'ref'), field(input, 'name'))
+    )
+  })
   orca.panels.handle('scm.checkout', async (input) =>
     mutate(orca, repoPath(input), () => checkoutRef(repoPath(input), branchOf(input), checkoutKind(input)))
   )
@@ -597,6 +601,15 @@ function refOf(input: unknown): string {
   const ref = field(input, 'ref')
   if (!ref) throw fail('invalid_params', 'Missing ref name.')
   return ref
+}
+
+function refsOf(input: unknown): string[] | undefined {
+  const refs = input && typeof input === 'object' ? (input as { refs?: unknown }).refs : undefined
+  if (refs === undefined) return undefined
+  if (!Array.isArray(refs) || !refs.length || refs.length > 500 || !refs.every((ref) => typeof ref === 'string' && ref)) {
+    throw fail('invalid_params', 'Invalid ref list.')
+  }
+  return refs
 }
 
 function skipOf(input: unknown): number {

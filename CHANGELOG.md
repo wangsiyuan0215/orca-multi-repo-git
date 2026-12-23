@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0 — 2026-12-23
+
+### Features
+
+- Branches whose remote branch was deleted are marked in a deeper red with warning icons, and no longer offer pull or fetch.
+- Shift-click selects a range of branches, tags or stashes; Cmd/Ctrl-click adds or removes one. Right-click a selection to pull, fetch, delete branches or tags, drop stashes, or copy names in one go.
+- Deleting a branch that is not fully merged offers a confirmed force delete.
+- A collapsed repo in Repositories shows its current branch after the name.
+- Errors appear as toasts in the bottom-right corner: two lines with expand/collapse, copy and close, auto-closing after 5 seconds (paused on hover). Up to 5 stack, newest at the bottom.
+
+### Bug Fixes
+
+- Pulling or fetching a branch that is not checked out now fast-forwards that branch instead of only fetching the remote.
+
+### Improvements
+
+- Action buttons show a busy state while their git command runs: network actions show a spinner, local actions grey out, and repeat clicks are ignored.
+- Hovering a repo title in Changes shows its remote URL after 2 seconds instead of immediately.
+
 ## 1.4.0 — 2026-12-23
 
 ### Features

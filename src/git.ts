@@ -410,6 +410,7 @@ export const GIT_OPS: readonly GitOp[] = [
   'reset',
   'renameBranch',
   'deleteBranch',
+  'forceDeleteBranch',
   'createBranch',
   'createTag',
   'deleteTag',
@@ -462,12 +463,31 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
   if (op === 'rebase') return void git(repo, ['rebase', ref])
   if (op === 'reset') return void git(repo, ['reset', '--mixed', ref])
   if (op === 'deleteBranch') return void git(repo, ['branch', '-d', ref])
+  if (op === 'forceDeleteBranch') return void git(repo, ['branch', '-D', ref])
   if (op === 'deleteTag') return void git(repo, ['tag', '-d', ref])
   safeRef(name)
   if (op === 'setUpstream') git(repo, ['branch', `--set-upstream-to=${name}`, ref])
   else if (op === 'renameBranch') git(repo, ['branch', '-m', ref, name])
   else if (op === 'createBranch') git(repo, ['switch', '-c', name, ref])
   else git(repo, ['tag', name, ref])
+}
+
+export const BATCH_OPS: readonly GitOp[] = ['pullBranch', 'deleteBranch', 'forceDeleteBranch', 'deleteTag', 'stashDrop']
+
+export function runOps(repo: string, op: GitOp, refs: string[]): void {
+  if (!BATCH_OPS.includes(op)) throw new GitError('This operation cannot run on several refs.')
+  // Dropping stash@{0} renumbers the rest, so drop the highest index first.
+  const index = (ref: string) => Number(ref.match(/^stash@\{(\d+)\}$/)?.[1] ?? 0)
+  const ordered = op === 'stashDrop' ? [...refs].sort((a, b) => index(b) - index(a)) : refs
+  const errors: string[] = []
+  for (const ref of ordered) {
+    try {
+      runOp(repo, op, ref)
+    } catch (error) {
+      errors.push(`${ref}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  if (errors.length) throw new GitError(errors.join('\n'))
 }
 
 function pullBranch(repo: string, branch: string): void {
@@ -617,6 +637,7 @@ function parseRefs(raw: string): { branches: ScmBranch[]; remotes: ScmRef[]; tag
         current: head === '*',
         upstream: upstream || null,
         ...parseTrack(track ?? ''),
+        gone: track === '[gone]',
         committedAt,
         pushRemote: pushRemote || null,
         pushRef: pushRef || null

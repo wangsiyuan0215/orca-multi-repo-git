@@ -78,6 +78,22 @@ const ZH = {
   'Branch name': '分支名称',
   'Delete Branch': '删除分支',
   'Delete branch {0}? This cannot be undone.': '删除分支 {0}？此操作无法撤销。',
+  'Delete {0} branches? This cannot be undone.': '删除 {0} 个分支？此操作无法撤销。',
+  'Delete {0} tags? This cannot be undone.': '删除 {0} 个标签？此操作无法撤销。',
+  'Drop {0} stashes? This cannot be undone.': '删除 {0} 个储藏？此操作无法撤销。',
+  '{0} could not be deleted, usually because it is not fully merged. Force delete? Its unmerged commits will be lost.':
+    '{0} 无法删除，通常是因为尚未完全合并。要强制删除吗？未合并的提交将丢失。',
+  'Force Delete': '强制删除',
+  '{0} errors': '{0} 个错误',
+  'Show more': '展开',
+  'Show less': '收起',
+  'Copy error': '复制错误信息',
+  Close: '关闭',
+  'Delete Branches…': '删除分支…',
+  'Delete Tags…': '删除标签…',
+  'Drop Stashes…': '删除储藏…',
+  'Upstream {0} was deleted on the remote': '上游 {0} 已在远端删除',
+  'This operation cannot run on several refs.': '此操作不能批量执行。',
   'Delete Tag': '删除标签',
   'Delete tag {0}? This cannot be undone.': '删除标签 {0}？此操作无法撤销。',
   'Create Branch…': '创建分支…',
@@ -190,12 +206,13 @@ const state = {
   messages: {},
   generating: {},
   selected: '',
+  picked: new Set(),
   busy: false,
   error: ''
 }
 
 const app = document.getElementById('app')
-const errorEl = document.getElementById('error')
+const toastsEl = document.getElementById('toasts')
 const confirmEl = document.getElementById('confirm')
 let confirmAnswer = null
 
@@ -500,6 +517,7 @@ function splitKey(key) {
 
 async function run(path, name, input, timeoutMs) {
   const token = ++refreshSeq
+  state.error = ''
   setBusy(true, true)
   render(true)
   let ok = false
@@ -549,6 +567,88 @@ function typing() {
 
 let renderedData = ''
 
+const TOAST_MS = 5000
+const TOAST_MAX = 5
+let toastShown = ''
+
+// Newest toast is appended at the bottom; past TOAST_MAX the oldest (top) one leaves.
+function showToast(message) {
+  const el = document.createElement('div')
+  el.className = 'toast'
+  el.setAttribute('role', 'alert')
+  let timer = 0
+  let left = TOAST_MS
+  let started = 0
+  const pause = () => {
+    if (!timer) return
+    clearTimeout(timer)
+    timer = 0
+    left -= Date.now() - started
+    el.classList.add('paused')
+  }
+  const resume = () => {
+    if (timer || !el.isConnected || el.matches('.expanded, .leaving, :hover, :focus-within')) return
+    el.classList.remove('paused')
+    started = Date.now()
+    timer = setTimeout(close, Math.max(0, left))
+  }
+  const close = () => {
+    clearTimeout(timer)
+    timer = 0
+    if (el.classList.contains('leaving')) return
+    hideTip()
+    el.classList.add('leaving')
+    setTimeout(() => el.remove(), 160)
+  }
+  el.closeToast = close
+  const text = document.createElement('div')
+  text.className = 'toast-text'
+  text.textContent = message
+  const foot = document.createElement('div')
+  foot.className = 'toast-foot'
+  const lines = message.split('\n').filter(Boolean).length
+  if (lines > 1) {
+    const count = document.createElement('span')
+    count.textContent = t('{0} errors', lines)
+    foot.append(count)
+  }
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'toast-more'
+  more.textContent = t('Show more')
+  more.setAttribute('aria-expanded', 'false')
+  more.addEventListener('click', () => {
+    const open = el.classList.toggle('expanded')
+    more.textContent = t(open ? 'Show less' : 'Show more')
+    more.setAttribute('aria-expanded', String(open))
+    if (open) pause()
+    else resume()
+  })
+  foot.append(more)
+  const body = document.createElement('div')
+  body.className = 'toast-body'
+  body.append(text, foot)
+  const actions = document.createElement('div')
+  actions.className = 'toast-actions'
+  actions.append(iconBtn(chrome('copy'), t('Copy error'), () => copyText(message)), iconBtn(chrome('x'), t('Close'), close))
+  const bar = document.createElement('div')
+  bar.className = 'toast-bar'
+  el.append(iconSpan('toast-icon', chrome('circle-x')), body, actions, bar)
+  el.addEventListener('mouseenter', pause)
+  el.addEventListener('focusin', pause)
+  el.addEventListener('mouseleave', () => queueMicrotask(resume))
+  el.addEventListener('focusout', () => setTimeout(resume))
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') close()
+  })
+  toastsEl.append(el)
+  const live = [...toastsEl.children].filter((item) => !item.classList.contains('leaving'))
+  while (live.length > TOAST_MAX) live.shift().closeToast()
+  more.hidden = text.scrollHeight <= text.clientHeight + 1
+  foot.hidden = more.hidden && lines < 2
+  resume()
+}
+
 function render(force) {
   if (!force && typing()) return
   const data = JSON.stringify([
@@ -565,8 +665,8 @@ function render(force) {
   if (force) queueMicrotask(() => (state.toggled = null))
   hideTip()
   const snapshot = state.snapshot
-  errorEl.hidden = !state.error
-  errorEl.textContent = t(state.error)
+  if (state.error && state.error !== toastShown) showToast(t(state.error))
+  toastShown = state.error
   const scroll = [...app.querySelectorAll('.pane-body')].map((el) => [el.parentElement.className.split(' ')[1], el.scrollTop])
   app.replaceChildren()
   queueMicrotask(() => {
@@ -856,6 +956,12 @@ function repoHead(repo, open, kind) {
     kindLabel.textContent = 'Git'
     toggleBtn.append(kindLabel)
   }
+  if (kind === 'b' && !open && repo.branch) {
+    const current = document.createElement('span')
+    current.className = 'dir'
+    current.textContent = '· ' + repo.branch + (repo.dirty ? '*' : '')
+    toggleBtn.append(current)
+  }
   toggleBtn.addEventListener('click', () => toggle(kind, repo.path))
   head.append(toggleBtn)
   if (kind === 'c') {
@@ -907,6 +1013,8 @@ function repoHead(repo, open, kind) {
     const pushBtn = iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
       run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
     )
+    pullBtn.classList.add('net')
+    pushBtn.classList.add('net')
     if (primary === 'pull') pullBtn.classList.add('primary')
     else if (primary === 'push' || primary === 'publish') pushBtn.classList.add('primary')
     actions.append(pullBtn, pushBtn)
@@ -961,25 +1069,26 @@ function commitBox(repo) {
   }
   const action = document.createElement('button')
   action.type = 'button'
-  action.className = 'commit-btn'
+  action.className = 'commit-btn net'
   const primary = primaryKey(repo)
+  const key = 'commit-btn:' + repo.path
   if (primary === 'sync') {
     action.insertAdjacentHTML('beforeend', chrome('git-compare-arrows'))
     action.append(t('Sync Changes') + (repo.behind ? ' ' + repo.behind + '↓' : '') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
-    action.addEventListener('click', () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
+    pendingClick(action, key, () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
   } else if (primary === 'pull') {
     action.insertAdjacentHTML('beforeend', chrome('download'))
     action.append(t('Pull Changes') + (repo.behind ? ' ' + repo.behind + '↓' : ''))
-    action.addEventListener('click', () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
+    pendingClick(action, key, () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
   } else if (primary === 'push' || primary === 'publish') {
     action.insertAdjacentHTML('beforeend', chrome('arrow-up'))
     action.append(t(primary === 'publish' ? 'Publish Branch' : 'Push Changes'))
-    action.addEventListener('click', () => run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000))
+    pendingClick(action, key, () => run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000))
   } else {
     action.insertAdjacentHTML('beforeend', chrome('check'))
     action.append(t('Commit'))
     action.disabled = !repo.dirty || commitBlocked(repo)
-    action.addEventListener('click', () => commit(repo))
+    pendingClick(action, key, () => commit(repo))
   }
   box.append(action)
   return box
@@ -1250,12 +1359,17 @@ function refRow(repo, item) {
   row.className =
     'ref' +
     (item.current ? ' current' : '') +
-    (item.upstream ? ' tracked' : '') +
+    (item.upstream && !item.gone ? ' tracked' : '') +
+    (item.gone ? ' gone' : '') +
     (info ? ' operating' : '') +
     syncState(item)
   row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
   selectable(row, 'r:' + key)
-  row.addEventListener('contextmenu', (event) => openContextMenu(event, row, refMenu(repo, item)))
+  if (state.picked.has(key)) row.classList.add('selected')
+  row.addEventListener('contextmenu', (event) => {
+    const picked = pickedRefs(repo)
+    openContextMenu(event, row, picked.length > 1 && state.picked.has(key) ? batchMenu(repo, picked) : refMenu(repo, item))
+  })
   const toggleBtn = document.createElement('button')
   toggleBtn.type = 'button'
   toggleBtn.className = 'grow'
@@ -1282,7 +1396,9 @@ function refRow(repo, item) {
     toggleBtn.append(status)
   }
   if (!info && (item.ahead || item.behind)) toggleBtn.append(syncCounts(item))
-  const meta = info ? '' : item.upstream ? '⇄ ' + item.upstream : item.kind === 'stash' ? item.name : ''
+  const goneTip = item.gone ? t('Upstream {0} was deleted on the remote', item.upstream) : ''
+  if (item.gone) toggleBtn.append(goneMark(goneTip))
+  const meta = info ? '' : item.upstream ? (item.gone ? '' : '⇄ ') + item.upstream : item.kind === 'stash' ? item.name : ''
   if (meta) {
     const dir = document.createElement('span')
     dir.className = 'dir'
@@ -1295,7 +1411,15 @@ function refRow(repo, item) {
     when.textContent = '• ' + ago(item.committedAt)
     toggleBtn.append(when)
   }
-  toggleBtn.addEventListener('click', () => toggle('r', key))
+  if (item.gone) toggleBtn.append(goneMark(goneTip, true))
+  toggleBtn.addEventListener('mousedown', (event) => {
+    if (event.shiftKey) event.preventDefault()
+  })
+  toggleBtn.addEventListener('click', (event) => {
+    if (event.shiftKey || event.metaKey || event.ctrlKey) return pickRef(repo, key, event.shiftKey)
+    state.picked.clear()
+    void toggle('r', key)
+  })
   row.append(toggleBtn)
   if (info) row.append(operationButtons(repo, info))
   else {
@@ -1310,38 +1434,81 @@ function refRow(repo, item) {
           )
         )
       }
-      const action = refSyncAction(item)
-      actions.append(
-        iconBtn(chrome(action.icon), t(action.label, item.name), () =>
-          run(repo.path, action.request, action.input(repo.path, item.name), 120000)
-        )
-      )
+      if (!item.gone) {
+        const action = refSyncAction(repo, item)
+        const syncBtn = iconBtn(chrome(action.icon), t(action.label, item.name), action.run)
+        syncBtn.classList.add('net')
+        actions.append(syncBtn)
+      }
     }
     row.append(actions)
   }
   return row
 }
 
+function goneMark(label, end) {
+  const mark = iconSpan('gone-mark' + (end ? ' end' : ''), chrome('triangle-alert'))
+  mark.removeAttribute('aria-hidden')
+  bindTip(mark, label)
+  return mark
+}
+
+function pickedRefs(repo) {
+  const detail = state.details[repo.path]
+  return detail ? refsFor(detail, state.ui.tab).filter((item) => state.picked.has(refKey(repo, item))) : []
+}
+
+function pickRef(repo, key, range) {
+  const detail = state.details[repo.path]
+  if (!detail) return
+  const keys = refsFor(detail, state.ui.tab).map((item) => refKey(repo, item))
+  const anchor = state.selected.startsWith('r:') ? state.selected.slice(2) : ''
+  const from = keys.indexOf(anchor)
+  state.picked = new Set([...state.picked].filter((picked) => keys.includes(picked)))
+  if (range && from >= 0) {
+    const to = keys.indexOf(key)
+    state.picked = new Set(keys.slice(Math.min(from, to), Math.max(from, to) + 1))
+  } else {
+    if (!state.picked.size && from >= 0) state.picked.add(anchor)
+    if (state.picked.has(key)) state.picked.delete(key)
+    else state.picked.add(key)
+    state.selected = 'r:' + key
+  }
+  render(true)
+}
+
 function selectable(row, key) {
   if (state.selected === key) row.classList.add('selected')
   row.addEventListener('contextmenu', () => {
+    if (state.picked.size > 1 && state.picked.has(key.slice(2))) return
+    state.picked.clear()
     state.selected = key
     for (const el of app.querySelectorAll('.selected')) el.classList.remove('selected')
     row.classList.add('selected')
   })
 }
 
-function refSyncAction(item) {
-  if (item.kind === 'local' && item.current && item.behind && item.ahead) {
-    return { icon: 'refresh-cw', label: 'Sync {0}', request: 'scm.sync', input: (path) => ({ path }) }
-  }
-  if (item.kind === 'local' && item.current && item.behind) {
-    return { icon: 'arrow-down-to-line', label: 'Pull {0}', request: 'scm.pull', input: (path) => ({ path }) }
-  }
-  if (item.kind === 'local' && item.current && item.ahead) {
-    return { icon: 'arrow-up', label: 'Push {0}', request: 'scm.push', input: (path, branch) => ({ path, branch }) }
-  }
-  return { icon: 'cloud-download', label: 'Fetch {0}', request: 'scm.fetch', input: (path) => ({ path }) }
+function refSyncAction(repo, item) {
+  const path = repo.path
+  const current = item.kind === 'local' && item.current
+  if (current && item.behind && item.ahead) return { icon: 'refresh-cw', label: 'Sync {0}', run: () => run(path, 'scm.sync', { path }, 120000) }
+  if (current && item.behind) return { icon: 'arrow-down-to-line', label: 'Pull {0}', run: () => run(path, 'scm.pull', { path }, 120000) }
+  if (current && item.ahead) return { icon: 'arrow-up', label: 'Push {0}', run: () => run(path, 'scm.push', { path, branch: item.name }, 120000) }
+  if (fastForwardable(item) && item.behind) return { icon: 'arrow-down-to-line', label: 'Pull {0}', run: gitOp(repo, 'pullBranch', { ref: item.name }) }
+  return { icon: 'cloud-download', label: 'Fetch {0}', run: fetchRef(repo, item) }
+}
+
+// A branch that is not checked out can only be updated by fetching its upstream straight into it (fast-forward only).
+function fastForwardable(item) {
+  return item.kind === 'local' && !item.current && Boolean(item.upstream) && !item.gone && !item.ahead
+}
+
+function fetchRef(repo, item) {
+  return fastForwardable(item) ? gitOp(repo, 'pullBranch', { ref: item.name }) : () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000)
+}
+
+function canPull(item) {
+  return item.kind === 'local' && Boolean(item.upstream) && !item.gone && (item.current || !item.ahead)
 }
 
 function commitBlock(repo, item, commit) {
@@ -1481,7 +1648,10 @@ function bindRepoRemoteTip(el, repo) {
     seq++
     hideTip()
   }
-  el.addEventListener('mouseenter', () => void show())
+  el.addEventListener('mouseenter', () => {
+    const token = ++seq
+    setTimeout(() => token === seq && el.isConnected && void show(), 2000)
+  })
   el.addEventListener('focus', () => void show())
   el.addEventListener('mouseleave', hide)
   el.addEventListener('blur', hide)
@@ -1731,8 +1901,8 @@ function refMenu(repo, item) {
   const checkout = () => run(repo.path, 'scm.checkout', { path: repo.path, branch: ref, kind: item.kind })
   const items = [
     other && { label: t('Switch to Branch'), action: checkout },
-    local && { label: t('Pull'), disabled: !item.current && !item.upstream, action: gitOp(repo, 'pullBranch', { ref }) },
-    { label: t('Fetch'), action: () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000) },
+    local && { label: t('Pull'), disabled: !item.current && !canPull(item), action: gitOp(repo, 'pullBranch', { ref }) },
+    { label: t('Fetch'), action: fetchRef(repo, item) },
     local && { label: t('Change Upstream…'), action: askOp(repo, 'setUpstream', t('Upstream branch'), item.upstream || 'origin/' + ref, { ref }) },
     '-',
     other && { label: t('Merge Branch into Current Branch'), action: gitOp(repo, 'merge', { ref }, t('Merge {0} into the current branch?', ref)) },
@@ -1740,7 +1910,7 @@ function refMenu(repo, item) {
     other && { label: t('Reset Current Branch to Tip'), action: gitOp(repo, 'reset', { ref }, t('Reset the current branch to {0}? Working tree changes are kept.', ref)) },
     '-',
     local && { label: t('Rename Branch…'), action: askOp(repo, 'renameBranch', t('Branch name'), ref, { ref }) },
-    local && other && { label: t('Delete Branch'), action: gitOp(repo, 'deleteBranch', { ref }, t('Delete branch {0}? This cannot be undone.', ref)) },
+    local && other && { label: t('Delete Branch'), action: () => deleteBranches(repo, [ref]) },
     item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}? This cannot be undone.', ref)) },
     '-',
     { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
@@ -1749,6 +1919,51 @@ function refMenu(repo, item) {
     { label: t('Copy'), action: () => copyText(ref) }
   ].filter(Boolean)
   return items.filter((entry, index) => entry !== '-' || (index > 0 && index < items.length - 1 && items[index + 1] !== '-'))
+}
+
+function batchMenu(repo, items) {
+  const names = (list) => list.map((item) => item.name)
+  const refs = names(items)
+  const kind = items[0].kind
+  const batch = (op, list, warning) => async () => {
+    await gitOp(repo, op, { refs: names(list) }, warning)()
+    state.picked.clear()
+    render(true)
+  }
+  const pullable = items.filter(canPull)
+  const deletable = items.filter((item) => !item.current)
+  const fetch = { label: t('Fetch'), action: () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000) }
+  const copy = { label: t('Copy'), action: () => copyText(refs.join('\n')) }
+  if (kind === 'stash') return [{ label: t('Drop Stashes…'), action: batch('stashDrop', items, t('Drop {0} stashes? This cannot be undone.', items.length)) }]
+  if (kind === 'tag') return [{ label: t('Delete Tags…'), action: batch('deleteTag', items, t('Delete {0} tags? This cannot be undone.', items.length)) }, '-', copy]
+  if (kind === 'remote') return [fetch, '-', copy]
+  return [
+    { label: t('Pull'), disabled: !pullable.length, action: batch('pullBranch', pullable) },
+    fetch,
+    '-',
+    {
+      label: t('Delete Branches…'),
+      disabled: !deletable.length,
+      action: async () => {
+        await deleteBranches(repo, names(deletable))
+        state.picked.clear()
+        render(true)
+      }
+    },
+    '-',
+    copy
+  ]
+}
+
+async function deleteBranches(repo, refs) {
+  const message = refs.length === 1 ? t('Delete branch {0}? This cannot be undone.', refs[0]) : t('Delete {0} branches? This cannot be undone.', refs.length)
+  if (!(await askConfirm(message, t('Confirm')))) return
+  await run(repo.path, 'scm.op', { path: repo.path, op: 'deleteBranch', refs }, 120000)
+  const left = refs.filter((ref) => state.details[repo.path]?.branches.some((branch) => branch.name === ref))
+  if (!left.length) return
+  const force = t('{0} could not be deleted, usually because it is not fully merged. Force delete? Its unmerged commits will be lost.', left.join(', '))
+  if (!(await askConfirm(force, t('Force Delete')))) return
+  await run(repo.path, 'scm.op', { path: repo.path, op: 'forceDeleteBranch', refs: left }, 120000)
 }
 
 function commitMenu(repo, commit) {
@@ -2203,11 +2418,33 @@ function iconBtn(svg, aria, handler) {
   button.className = 'icon'
   button.innerHTML = svg
   bindTip(button, aria)
-  button.addEventListener('click', (event) => {
-    event.stopPropagation()
-    void handler()
-  })
+  pendingClick(button, aria, handler)
   return button
+}
+
+const pendingKeys = new Set()
+
+// Keyed by label, not element: render() rebuilds buttons while the action runs.
+function pendingClick(button, key, handler) {
+  button.dataset.pending = key
+  if (pendingKeys.has(key)) setPending(button, true)
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation()
+    if (pendingKeys.has(key)) return
+    pendingKeys.add(key)
+    setPending(button, true)
+    try {
+      await handler()
+    } finally {
+      pendingKeys.delete(key)
+      for (const el of document.querySelectorAll('button.pending')) if (el.dataset.pending === key) setPending(el, false)
+    }
+  })
+}
+
+function setPending(button, on) {
+  button.classList.toggle('pending', on)
+  button.setAttribute('aria-busy', String(on))
 }
 
 function twist(open, key) {
