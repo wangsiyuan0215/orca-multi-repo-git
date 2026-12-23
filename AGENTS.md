@@ -12,7 +12,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. No telemetry.
-- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on all three against the latest Orca release.
+- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on all three against the latest Orca release and requires 100% coverage of `git.ts`, `commit-ai.ts`, `worker.ts` across the merged runs.
 
 ## Business problem
 
@@ -52,7 +52,8 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
 | `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
-| `.github/workflows/test.yml` | CI: validate + test on macOS, Ubuntu, Windows against the latest Orca release            |
+| `.github/workflows/test.yml` | CI: validate + test on macOS, Ubuntu, Windows against the latest Orca release, then the coverage gate |
+| `.github/scripts/coverage.mjs` | Coverage gate: merges `NODE_V8_COVERAGE` dirs, fails below 100% and lists every line/column not run |
 | `docs/images/`       | README / listing screenshots, made from a fake demo workspace only                                 |
 | `.orca/`             | Generated typings (`orca plugin types`), local screenshots, `demo-child` nested repo for manual testing — git-ignored |
 
@@ -103,6 +104,12 @@ Panel script has no type check: after editing `src/panel.js`, at least syntax-ch
 node --check src/panel.js
 ```
 
+Coverage of `git.ts`, `commit-ai.ts`, `worker.ts` must stay at 100% (CI fails otherwise). Check locally; Windows-only branches (`taskkill`, `cmd.exe`) show as not run on macOS and are covered by the Windows job:
+
+```bash
+rm -rf /tmp/mrg-cov && NODE_V8_COVERAGE=/tmp/mrg-cov $O plugin test . && node .github/scripts/coverage.mjs /tmp/mrg-cov
+```
+
 `npx -p typescript tsc --noEmit -p .` reports missing `@types/node` (no `package.json` here); filter those out, anything else is real.
 
 Cross-platform rules (CI enforces them):
@@ -141,7 +148,8 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 3. **Tooling-only changes get no version bump and no release.**
 4. If the pitch changes, update `orca-plugin.json` `description` and `README.md` together.
 5. Bump `orca-plugin.json` `version` and write the CHANGELOG section in the same release commit.
-6. **Before any real publish, the user must confirm the CHANGELOG content.** Show the proposed section and wait for explicit approval. Local `dev reload` is not a publish.
+6. **Tag only a green commit.** The `test` workflow (tests on all three OS + 100% coverage gate) must have succeeded on the exact release commit: `gh run list --workflow test.yml --commit "$(git rev-parse HEAD)"` shows `success`. If it failed or is still running, do not tag or create the GitHub Release.
+7. **Before any real publish, the user must confirm the CHANGELOG content.** Show the proposed section and wait for explicit approval. Local `dev reload` is not a publish.
 
 ## Pending decisions / open questions
 

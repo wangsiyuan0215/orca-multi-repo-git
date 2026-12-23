@@ -179,6 +179,13 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
       await worker.request('scm.open', { path: root, file: 'README.md' })
       assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws1', path: 'README.md' }])
 
+      if (process.platform === 'win32') {
+        // cmd.exe would expand the %, so the stub orca.cmd is not run and the editor opens the file.
+        writeFileSync(join(root, '100%.txt'), 'x\n')
+        await worker.request('scm.open', { path: root, file: '100%.txt', group: 'untracked' })
+        assert.deepEqual(host.callsOf('editor.open').at(-1), { workspaceId: 'ws1', path: '100%.txt' })
+      }
+
       process.env.ORCA_DIFF_STUB_FAIL = '1'
       writeFileSync(join(root, 'README.md'), 'changed again\n')
       await worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' })
