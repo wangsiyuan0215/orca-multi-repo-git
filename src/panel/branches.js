@@ -439,3 +439,32 @@ async function openFile(repo, file, group, hash) {
     render(true)
   }
 }
+
+function renderBranches(snapshot) {
+  const box = document.createElement('div')
+  box.className = 'pane-tree'
+  for (const repo of shownRepos(snapshot)) box.append(branchRepo(repo))
+  return box
+}
+
+function branchRepo(repo) {
+  const wrap = document.createElement('div')
+  wrap.className = 'repo'
+  const open = isOpen('b', repo.path)
+  wrap.append(repoHead(repo, open, 'b'))
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'repo-body'
+  enter(body, 'b:' + repo.path)
+  const error = repo.error || state.repoErrors[repo.path]
+  const detail = state.details[repo.path]
+  if (error) body.append(empty(t(error)))
+  else if (!detail) body.append(empty(t('Loading branches…')))
+  else {
+    const refs = refsFor(detail, state.ui.tab)
+    if (!refs.length) body.append(empty(emptyTab()))
+    for (const item of refs) body.append(refBlock(repo, detail, item))
+  }
+  wrap.append(body)
+  return wrap
+}

@@ -56,7 +56,7 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
 | `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and the `src/panel/*.js` scripts in order          |
 | `src/panel.css`      | All panel styles, theme variables, animations                                                      |
-| `src/panel/*.js`     | Panel logic as classic scripts sharing one global scope, loaded in `panel.html` order: `i18n` (ZH dictionary, `t()`), `core` (state, `patch()`), `data` (polling, worker requests), `render` (panes, Changes), `actions` (GitHub Actions), `branches` (Repositories), `overlays` (tooltip, hover card), `menus`, `dom` (helpers), `boot` (event wiring + first refresh, must stay last) |
+| `src/panel/*.js`     | Panel logic as classic scripts sharing one global scope, loaded in `panel.html` order: `i18n` (ZH dictionary, `t()`), `core` (state, `patch()`), `data` (polling, worker requests), `render` (pane frame, repo header, shared file list), `changes` (Changes pane), `actions` (GitHub Actions), `branches` (Repositories), `overlays` (toast, tooltip, hover card), `popups` (menu engine, confirm, text prompt, branch picker), `menus` (menu contents), `dom` (helpers), `boot` (event wiring + first refresh, must stay last) |
 | `src/*.test.ts`      | `orca/testing` tests (git, exec, worker, icons, commit-ai, github)                                 |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
 | `.github/workflows/test.yml` | CI: validate + test with the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; each OS job enforces the gate itself |
@@ -224,6 +224,7 @@ Every feature must account for platform differences at both the **host** level a
 | Goal                                   | Touch                                                                 |
 | -------------------------------------- | --------------------------------------------------------------------- |
 | Repo header buttons / order            | `repoHead()` in `src/panel/render.js`                                 |
+| Commit box / Changes groups            | `commitBox()`, `changeRepo()`, `groupHead()` in `src/panel/changes.js` |
 | ⋯ / right-click menus                  | `repoMenu()`, `refMenu()`, `commitMenu()`, `stashActions()` in `src/panel/menus.js`; ops in `runOp()` (`git.ts`) + `GitOp` (`protocol.ts`) |
 | Branch row look (counts, ⇄, colours)   | `refRow()` (`branches.js`), `syncCounts()`, `syncState()` (`dom.js`), `.ref.*` CSS |
 | Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in `src/panel/data.js` |

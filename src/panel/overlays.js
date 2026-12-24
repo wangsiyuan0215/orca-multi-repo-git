@@ -1,4 +1,86 @@
-// Tooltips and the commit hover card.
+// Toasts, tooltips and the commit hover card.
+const TOAST_MS = 5000
+const TOAST_MAX = 5
+let toastShown = ''
+
+// Newest toast is appended at the bottom; past TOAST_MAX the oldest (top) one leaves.
+function showToast(message) {
+  const el = document.createElement('div')
+  el.className = 'toast'
+  el.setAttribute('role', 'alert')
+  let timer = 0
+  let left = TOAST_MS
+  let started = 0
+  const pause = () => {
+    if (!timer) return
+    clearTimeout(timer)
+    timer = 0
+    left -= Date.now() - started
+    el.classList.add('paused')
+  }
+  const resume = () => {
+    if (timer || !el.isConnected || el.matches('.expanded, .leaving, :hover, :focus-within')) return
+    el.classList.remove('paused')
+    started = Date.now()
+    timer = setTimeout(close, Math.max(0, left))
+  }
+  const close = () => {
+    clearTimeout(timer)
+    timer = 0
+    if (el.classList.contains('leaving')) return
+    hideTip()
+    el.classList.add('leaving')
+    setTimeout(() => el.remove(), 160)
+  }
+  el.closeToast = close
+  const text = document.createElement('div')
+  text.className = 'toast-text'
+  text.textContent = message
+  const foot = document.createElement('div')
+  foot.className = 'toast-foot'
+  const lines = message.split('\n').filter(Boolean).length
+  if (lines > 1) {
+    const count = document.createElement('span')
+    count.textContent = t('{0} errors', lines)
+    foot.append(count)
+  }
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'toast-more'
+  more.textContent = t('Show more')
+  more.setAttribute('aria-expanded', 'false')
+  more.addEventListener('click', () => {
+    const open = el.classList.toggle('expanded')
+    more.textContent = t(open ? 'Show less' : 'Show more')
+    more.setAttribute('aria-expanded', String(open))
+    if (open) pause()
+    else resume()
+  })
+  foot.append(more)
+  const body = document.createElement('div')
+  body.className = 'toast-body'
+  body.append(text, foot)
+  const actions = document.createElement('div')
+  actions.className = 'toast-actions'
+  actions.append(iconBtn(chrome('copy'), t('Copy error'), () => copyText(message)), iconBtn(chrome('x'), t('Close'), close))
+  const bar = document.createElement('div')
+  bar.className = 'toast-bar'
+  el.append(iconSpan('toast-icon', chrome('circle-x')), body, actions, bar)
+  el.addEventListener('mouseenter', pause)
+  el.addEventListener('focusin', pause)
+  el.addEventListener('mouseleave', () => queueMicrotask(resume))
+  el.addEventListener('focusout', () => setTimeout(resume))
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') close()
+  })
+  toastsEl.append(el)
+  const live = [...toastsEl.children].filter((item) => !item.classList.contains('leaving'))
+  while (live.length > TOAST_MAX) live.shift().closeToast()
+  more.hidden = text.scrollHeight <= text.clientHeight + 1
+  foot.hidden = more.hidden && lines < 2
+  resume()
+}
+
 const tip = document.getElementById('tip')
 
 function bindRepoRemoteTip(el, repo) {

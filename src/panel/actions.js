@@ -217,3 +217,46 @@ function duration(seconds) {
   if (minutes < 60) return minutes + 'm ' + (seconds % 60) + 's'
   return Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
 }
+
+function actionRepos(snapshot) {
+  if (!state.actions) return []
+  const byPath = new Map(state.actions.repos.map((item) => [item.path, item]))
+  return shownRepos(snapshot)
+    .filter((repo) => byPath.has(repo.path))
+    .map((repo) => ({ repo, item: byPath.get(repo.path) }))
+}
+
+function actionsExpanded(snapshot) {
+  const repos = actionRepos(snapshot)
+  return (
+    repos.length > 0 &&
+    repos.every(
+      ({ repo, item }) =>
+        state.ui.open['a:' + repo.path] !== false && item.runs.every((run) => isOpen('j', repo.path + '|' + run.id))
+    )
+  )
+}
+
+async function setActionsExpanded(snapshot, open) {
+  const targets = actionRepos(snapshot)
+  if (!targets.length) return
+  const keys = []
+  for (const { repo, item } of targets) {
+    state.ui.open['a:' + repo.path] = open
+    for (const run of item.runs) {
+      const key = repo.path + '|' + run.id
+      state.ui.open['j:' + key] = open
+      if (open) keys.push(key)
+    }
+  }
+  render(true)
+  saveUi()
+  const missing = keys.filter((key) => !state.jobs[key])
+  if (!missing.length) return
+  try {
+    await paneLoading('actions', () => Promise.all(missing.map((key) => loadJobs(key))))
+  } catch (error) {
+    state.error = error.message || String(error)
+  }
+  render(true)
+}
