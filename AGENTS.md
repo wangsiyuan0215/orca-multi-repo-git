@@ -125,6 +125,10 @@ Cross-platform rules (CI enforces them):
 
 New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `panel.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
 
+## Pre-push gate (local macOS)
+
+`.githooks/pre-push` is installed on this machine (`git config core.hooksPath .githooks` plus a `.git/hooks/pre-push` symlink so TRAE sessions chain it). Every `git push` runs `orca plugin validate .`, `orca plugin test .` and `.github/scripts/coverage.mjs` (100% coverage); a failure blocks the push. The working tree must be clean. Never use `git push --no-verify`. Fresh clone: `git config core.hooksPath .githooks`. Override the Orca binary with `ORCA_BIN` if it is not at `/Applications/Orca.app`.
+
 ## Local sync (Orca dev plugin)
 
 The folder is loaded into Orca as the development plugin `local.multi-repo-git` (`$O plugin list` shows `running  trusted-worker, dev`).
@@ -144,7 +148,16 @@ Rules:
 
 ## Publish
 
-Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plugin` (lists it on onorca.dev). Release = bump `version` + CHANGELOG section in one commit, push, then `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`. The community catalog (`stablyai/orca-community-plugins`) is generated from the `orca-plugin` topic and picks up new tags by itself; never open a PR there. `$O plugin release-entry .` only previews the entry it will list for the committed HEAD. Commits use the personal email `siyuan0215@gmail.com` (repo-local git config).
+Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plugin` (lists it on onorca.dev). Commits use the personal email `siyuan0215@gmail.com` (repo-local git config).
+
+**Release flow (required before every publish — pushing to GitHub alone is not a release; when the user says 发版, run this flow end-to-end):**
+
+1. **Release commit:** bump `orca-plugin.json` `version` and add the user-facing CHANGELOG section `## X.Y.Z — <date>` in the same commit on `main`, then push (`git push origin main`). The push triggers `.github/workflows/test.yml` on Ubuntu + Windows; wait for that exact commit's run to finish with `success`.
+2. **Local macOS gate:** run the local tests + merged 100% coverage gate on the same commit and clean working tree (see the platform gates below). Do not tag or publish while any platform is pending or failed.
+3. **Confirm with the user:** show the proposed CHANGELOG section and wait for explicit approval; local `dev reload` / `dev load` is not a publish.
+4. **Automated publish:** after approval, run `.github/workflows/publish.yml` with `workflow_dispatch` and input `version=X.Y.Z` (e.g. `gh workflow run publish.yml -f version=X.Y.Z`). It verifies the run is from `main`, `orca-plugin.json` `version` = input = the `CHANGELOG.md` section `## X.Y.Z — <date>` (extracted as GitHub Release notes; missing section/user-facing groups fail), the `vX.Y.Z` tag does not exist, a successful `test.yml` run exists for the exact `HEAD` SHA, and the `orca-plugin` topic is set; then it creates and pushes the annotated tag `vX.Y.Z` and creates the GitHub Release.
+5. **Orca publish:** the Orca community catalog (`stablyai/orca-community-plugins`) is generated from the `orca-plugin` topic + pushed tag and picks up the new tag by itself — never open a PR there. (`docs/reference/plugin-authoring.md#5-publish-to-a-catalog` with `orca plugin release-entry .` is only for pinned own/custom catalogs.)
+6. **Done only when:** CI tests passed, `publish.yml` succeeded (tag + GitHub Release), and the community catalog lists the new tag. Do not stop at `git push origin main`.
 
 **Release constraint (required before every publish):**
 

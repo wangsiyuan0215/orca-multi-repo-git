@@ -189,6 +189,47 @@ test('stops an agent that ignores SIGTERM', async () => {
   }
 })
 
+test('stops an agent through taskkill on Windows', async () => {
+  if (process.platform === 'win32') return
+  const dir = mkdtempSync(join(tmpdir(), 'mrg-ai-win-stop-'))
+  const repo = stagedRepo()
+  const ready = join(dir, 'ready')
+  const pidFile = join(dir, 'pid')
+  nodeBin(
+    dir,
+    'taskkill',
+    `require('fs').writeFileSync(${JSON.stringify(pidFile)}, 'called');
+const pid = Number(process.argv[process.argv.indexOf('/pid') + 1]);
+try { process.kill(pid, 'SIGKILL') } catch {}`
+  )
+  const stubborn = nodeBin(dir, 'stubborn-win', `require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000)`)
+  useSettings(dir, { commitMessageAi: { agentId: 'custom', customAgentCommand: `"${stubborn}"` } })
+  const previousPath = process.env.PATH
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    const pending = generateCommitMessage(repo)
+    const deadline = Date.now() + 20_000
+    while (!existsSync(ready)) {
+      assert.equal(Date.now() < deadline, true, 'the stub agent never started')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    process.env.PATH = `${dir}${previousPath ? delimiter + previousPath : ''}`
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+    try {
+      assert.equal(stopCommitMessage(repo), true)
+      await assert.rejects(pending, (error) => error instanceof Error && error.message === STOPPED)
+      assert.equal(existsSync(pidFile), true)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+  } finally {
+    process.env.PATH = previousPath
+    resetSettings()
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 test('times out an agent that never answers', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mrg-ai-timeout-'))
   const repo = stagedRepo()

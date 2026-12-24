@@ -179,11 +179,20 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
       await worker.request('scm.open', { path: root, file: 'README.md' })
       assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws1', path: 'README.md' }])
 
-      if (process.platform === 'win32') {
-        // cmd.exe would expand the %, so the stub orca.cmd is not run and the editor opens the file.
+      // cmd.exe would expand the %, so the stub orca.cmd is not run and the editor opens the file.
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      const previousCli = process.env.ORCA_CLI_COMMAND
+      try {
+        const cmdCli = join(root, 'orca.cmd')
+        writeFileSync(cmdCli, '')
+        Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+        process.env.ORCA_CLI_COMMAND = cmdCli
         writeFileSync(join(root, '100%.txt'), 'x\n')
         await worker.request('scm.open', { path: root, file: '100%.txt', group: 'untracked' })
         assert.deepEqual(host.callsOf('editor.open').at(-1), { workspaceId: 'ws1', path: '100%.txt' })
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+        process.env.ORCA_CLI_COMMAND = previousCli
       }
 
       process.env.ORCA_DIFF_STUB_FAIL = '1'
