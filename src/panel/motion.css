@@ -1,0 +1,135 @@
+/* Motion and interaction states; loads last so it overrides the looks above. */
+@keyframes scm-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes scm-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@keyframes scm-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+@keyframes scm-turn-open {
+  from {
+    transform: rotate(-90deg);
+  }
+}
+@keyframes scm-turn-close {
+  from {
+    transform: rotate(90deg);
+  }
+}
+@keyframes scm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pane-head,
+.repo-head,
+.group-head,
+.file,
+.ref,
+.commit,
+.folder,
+.menu-item,
+.load-more {
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.icon,
+.msg-ai,
+.commit-btn {
+  transition: background-color 120ms ease, color 120ms ease, opacity 150ms ease, transform 100ms ease;
+}
+.icon:active,
+.msg-ai:active {
+  transform: scale(0.88);
+}
+.commit-btn:active:not([disabled]),
+.load-more:active:not([disabled]) {
+  transform: scale(0.98);
+}
+.commit-btn:hover:not([disabled]) {
+  filter: brightness(1.08);
+}
+textarea {
+  transition: border-color 150ms ease;
+}
+textarea:focus {
+  border-color: var(--orca-ring);
+}
+.sash {
+  transition: background-color 150ms ease;
+}
+.enter {
+  animation: scm-enter 160ms ease-out;
+}
+.twist.turn-open svg {
+  animation: scm-turn-open 150ms ease-out;
+}
+.twist.turn-close svg {
+  animation: scm-turn-close 150ms ease-out;
+}
+#menu:not([hidden]),
+.menu,
+.picker:not([hidden]) {
+  animation: scm-pop 120ms ease-out;
+  transform-origin: top right;
+}
+.confirm:not([hidden]) {
+  animation: scm-fade 120ms ease-out;
+}
+.confirm:not([hidden]) .confirm-box {
+  animation: scm-pop 140ms ease-out;
+}
+#tip:not([hidden]) {
+  animation: scm-fade 120ms ease-out;
+}
+/* Only a clicked "refresh all" spins every repo refresh; sync and single-repo refresh spin alone. */
+body.refreshing .spin.refresh svg,
+.pending.spin svg {
+  animation: scm-spin 0.8s linear infinite var(--spin-phase, 0ms);
+}
+/* Local actions grey out; network actions swap their icon for a spinner; refresh icons spin in place. */
+button.pending {
+  cursor: progress;
+}
+button.pending:not(.net):not(.spin) {
+  opacity: 0.4;
+}
+button.pending.net:not(.spin) svg {
+  display: none;
+}
+button.pending.net:not(.spin)::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: scm-spin 0.8s linear infinite var(--spin-phase, 0ms);
+}
+.row-actions:has(.pending),
+.head-actions:has(.pending) {
+  display: flex;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  #progress::before,
+  .pane-progress::before,
+  .loading-line::before {
+    width: 100%;
+  }
+}

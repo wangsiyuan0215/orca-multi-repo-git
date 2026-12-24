@@ -1,0 +1,111 @@
+/* Changes pane: operation banner, commit box, AI message button. */
+.repo-error-tag {
+  margin-left: 6px;
+  color: var(--orca-destructive);
+  font-size: 11px;
+  flex: none;
+}
+.repo-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px calc(var(--indent) + 8px);
+  background: color-mix(in srgb, var(--orca-destructive) 12%, transparent);
+  font-size: 12px;
+}
+.op-status {
+  margin-left: 12px;
+  padding: 0 6px;
+  height: 16px;
+  border-radius: 8px;
+  flex: none;
+  color: var(--orca-destructive);
+  background: color-mix(in srgb, var(--orca-destructive) 16%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.op-count {
+  font-weight: 400;
+}
+.op-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.op-actions .icon.continue {
+  color: var(--scm-ahead);
+}
+.op-actions .icon.abort {
+  color: var(--orca-destructive);
+}
+.op-actions .icon.continue:hover {
+  background: var(--orca-secondary);
+  color: var(--scm-ahead);
+}
+.op-actions .icon.abort:hover {
+  background: var(--orca-secondary);
+  color: var(--orca-destructive);
+}
+.commit-box {
+  position: relative;
+  padding: 4px 8px 8px calc(var(--indent) + 8px);
+}
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--orca-background);
+  border: 1px solid var(--orca-input);
+  border-radius: 6px;
+  padding: 4px 6px;
+  display: block;
+  field-sizing: content;
+  min-height: 28px;
+  max-height: 100px;
+  overflow-y: auto;
+  resize: none;
+  line-height: 18px;
+  padding-right: 26px;
+}
+.msg-ai {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--orca-muted-foreground);
+}
+.msg-ai:hover {
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+}
+.msg-ai.stop {
+  color: var(--orca-foreground);
+}
+.msg-ai.stop svg {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+}
+.commit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  margin-top: 6px;
+  border-radius: 6px;
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+  font-weight: 600;
+}
+.commit-btn[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}

@@ -1,0 +1,56 @@
+/* GitHub Actions pane: runs, jobs and their states. */
+.run-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--orca-muted-foreground);
+}
+.run-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+}
+.run-icon.passed {
+  color: var(--scm-ahead);
+}
+.run-icon.failed {
+  color: var(--orca-destructive);
+}
+.run-icon.running {
+  color: var(--scm-running);
+}
+.run-icon.running svg {
+  animation: scm-spin 0.8s linear infinite var(--spin-phase, 0ms);
+}
+.run.failed .name {
+  color: var(--orca-destructive);
+}
+.run:hover .row-actions,
+.run:focus-within .row-actions,
+.run.selected .row-actions {
+  display: flex;
+}
+.run:hover .when,
+.run:focus-within .when,
+.run.selected .when {
+  display: none;
+}
+.badge.failed {
+  color: var(--orca-destructive);
+  background: color-mix(in srgb, var(--orca-destructive) 16%, transparent);
+}
+.badge.running {
+  color: var(--scm-running);
+  background: color-mix(in srgb, var(--scm-running) 16%, transparent);
+}
+.pane.actions .commit-body::before {
+  left: calc(var(--indent) + var(--step) + 8px);
+}
+.pane.actions .commit-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 2 + 20px);
+}

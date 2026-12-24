@@ -9,7 +9,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Plugin name:** Multi-Repo Git (`orca-plugin.json` `name`)
 - **Plugin id:** `multi-repo-git` (panel id `multi-repo-git`); loaded locally as `local.multi-repo-git` (Orca names the publisher after the install source: GitHub/GitLab owner, or `local` for a folder)
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
-- **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `src/panel/*.js`, `ui: "html"`, `whenHidden: "keep"`).
+- **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `src/panel/*.css` + `src/panel/*.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
 - **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin validate`, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; the local macOS pre-push hook runs the same gate before every push and release.
@@ -54,8 +54,8 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `src/icon-data.ts`   | Lookup tables only: file name / extension → Lucide icon, Lucide SVG bodies (`LUCIDE`); new chrome icons go here |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
 | `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
-| `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and the `src/panel/*.js` scripts in order          |
-| `src/panel.css`      | All panel styles, theme variables, animations                                                      |
+| `src/panel.html`     | Panel entry: markup shell only, loads the `src/panel/*.css` sheets and `src/panel/*.js` scripts in order |
+| `src/panel/*.css`    | Panel styles per area, loaded in `panel.html` order (later sheets win ties): `base` (theme variables, page, progress), `panes` (frame, rows, icons, tree guides), `changes`, `actions`, `branches`, `overlays`, `popups`, `motion` (keyframes, transitions, pending states, reduced motion; must stay last) |
 | `src/panel/*.js`     | Panel logic as classic scripts sharing one global scope, loaded in `panel.html` order: `i18n` (ZH dictionary, `t()`), `core` (state, `patch()`), `data` (polling, worker requests), `render` (pane frame, repo header, shared file list), `changes` (Changes pane), `actions` (GitHub Actions), `branches` (Repositories), `overlays` (toast, tooltip, hover card), `popups` (menu engine, confirm, text prompt, branch picker), `menus` (menu contents), `dom` (helpers), `boot` (event wiring + first refresh, must stay last) |
 | `src/*.test.ts`      | `orca/testing` tests (git, exec, worker, icons, commit-ai, github)                                 |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
@@ -231,7 +231,7 @@ Every feature must account for platform differences at both the **host** level a
 | File status parsing                    | `parsePorcelain()` / `STATUS_ARGS` in `git.ts`                         |
 | Repo discovery / cache                 | `scanRepos()` (`scan.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`workspace.ts`) |
 | Strings / language                     | `ZH` dictionary + `t()` in `src/panel/i18n.js`                         |
-| Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
+| Theme colours / hover / motion         | `:root` variables in `src/panel/base.css`; keyframes and transitions in `src/panel/motion.css` |
 | File icons                             | `src/icons.ts`; tables in `src/icon-data.ts`                           |
 | AI commit message                      | `src/commit-ai.ts`                                                     |
 | GitHub Actions pane                    | `src/github.ts`; `src/panel/actions.js` (`renderActions()`, `runBlock()`, `runMenu()`), `loadActions()` in `data.js`; "View Actions" in `refMenu()` |

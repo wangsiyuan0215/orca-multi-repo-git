@@ -1,0 +1,249 @@
+/* Context menu, branch picker and confirm dialog. */
+.menu-caption {
+  padding: 2px 6px 4px;
+  color: var(--orca-muted-foreground);
+  font-size: 12px;
+}
+.menu-input {
+  width: 240px;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--orca-input);
+  border-radius: 4px;
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font: inherit;
+}
+.menu-input:focus-visible {
+  outline: 1px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+.menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 180px;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--orca-border, var(--orca-input));
+  border-radius: var(--orca-radius, 6px);
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 6px 20px color-mix(in srgb, #000 18%, transparent);
+}
+#menu[hidden] {
+  display: none;
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.menu-item:hover:not([disabled]),
+.menu-item:focus-visible,
+.menu-item.open {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  outline: none;
+}
+.menu-item[aria-haspopup='menu'] svg:last-of-type {
+  margin-left: auto;
+}
+.menu-item[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+.menu-item svg,
+.menu-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.menu-item svg {
+  stroke: currentColor;
+  fill: none;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--orca-border, var(--orca-input));
+}
+.picker {
+  position: fixed;
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 8px));
+  max-height: min(360px, calc(100vh - 8px));
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--orca-border, var(--orca-input));
+  border-radius: var(--orca-radius, 6px);
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 6px 20px color-mix(in srgb, #000 18%, transparent);
+}
+.picker[hidden] {
+  display: none;
+}
+.picker-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--orca-input);
+  border-radius: 4px;
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font: inherit;
+  flex: none;
+}
+.picker-input:focus-visible {
+  outline: 1px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+.picker-list {
+  min-height: 0;
+  margin-right: -6px;
+  padding-right: 12px;
+  overflow: auto;
+}
+.picker-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+.picker-item:hover,
+.picker-item:focus-visible,
+.picker-item.active {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  outline: none;
+}
+.picker-item svg,
+.picker-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.picker-item svg {
+  stroke: currentColor;
+  fill: none;
+}
+.picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.picker-meta {
+  margin-left: auto;
+  flex: none;
+  color: var(--orca-muted-foreground);
+  font-size: 11px;
+}
+.picker-item:hover .picker-meta,
+.picker-item:focus-visible .picker-meta,
+.picker-item.active .picker-meta {
+  color: inherit;
+}
+.picker-empty {
+  margin: 0;
+  padding: 8px;
+  color: var(--orca-muted-foreground);
+}
+.confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: color-mix(in srgb, var(--orca-foreground) 28%, transparent);
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm-box {
+  width: min(248px, 100%);
+  box-sizing: border-box;
+  padding: 12px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--orca-border, var(--orca-input)) 70%, transparent);
+  border-radius: 14px;
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  box-shadow: 0 10px 28px color-mix(in srgb, #000 20%, transparent);
+}
+.confirm-icon {
+  display: flex;
+  justify-content: flex-start;
+  margin: 0 0 8px;
+  color: color-mix(in srgb, var(--orca-destructive) 42%, var(--orca-muted-foreground));
+}
+.confirm-icon svg {
+  width: 32px;
+  height: 32px;
+  stroke: currentColor;
+  fill: none;
+}
+.confirm-icon svg > path:first-child {
+  fill: currentColor;
+}
+.confirm-icon svg > path:nth-child(n + 2) {
+  fill: none;
+  stroke: var(--orca-popover);
+  stroke-width: 2.4;
+}
+.confirm-text {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: pre-wrap;
+}
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+.confirm-actions button {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.confirm-cancel {
+  background: var(--orca-muted);
+  color: var(--orca-foreground);
+}
+.confirm-cancel:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+}
+.confirm-ok {
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+}
+.confirm-ok:hover {
+  filter: brightness(1.06);
+}

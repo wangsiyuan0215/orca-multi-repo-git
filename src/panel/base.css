@@ -1,0 +1,130 @@
+/* Theme variables, page, buttons and the progress lines. */
+:root {
+  color-scheme: light;
+  color: var(--orca-foreground);
+  /* Orca's sidebar token (--sidebar) is not passed to frames; this mix matches it in the built-in light and dark themes. */
+  background: color-mix(in srgb, var(--orca-background), var(--orca-muted));
+  font: 13px/22px var(--orca-font-sans, system-ui, sans-serif);
+  /* Orca has no success token, so push green is picked per color scheme. */
+  --scm-ahead: #1a7f37;
+  --scm-running: #9a6700;
+  --scm-behind: #db7c26;
+  /* Deeper than --scm-behind so a deleted upstream does not read as "has updates". */
+  --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 35%);
+  --scm-hover: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 7%);
+}
+:root.dark {
+  color-scheme: dark;
+  --scm-ahead: #3fb950;
+  --scm-running: #d29922;
+  --scm-behind: #f0a05a;
+  --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 30%);
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overflow-x: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--orca-border, var(--orca-input));
+}
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+button:focus-visible,
+textarea:focus-visible {
+  outline: 1px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+#progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.loading-line {
+  position: relative;
+  height: 1px;
+  margin: 10px 8px 10px calc(var(--indent) + var(--step) * 2 + 20px);
+  overflow: hidden;
+}
+.range-body > .loading-line,
+.commit-body > .loading-line {
+  margin-left: calc(var(--indent) + var(--step) * 3 + 20px);
+}
+.range-body .commit-body > .loading-line {
+  margin-left: calc(var(--indent) + var(--step) * 4 + 20px);
+}
+.pane-progress {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 1px;
+  margin-bottom: -1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+body.branches-loading .branches > .pane-progress,
+body.actions-loading .actions > .pane-progress {
+  opacity: 1;
+  transition-delay: 0.15s;
+}
+#progress::before,
+.pane-progress::before,
+.loading-line::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 60%;
+  background: linear-gradient(90deg, transparent, var(--orca-primary) 70%, transparent);
+  animation: scm-progress 1.4s ease-in-out infinite;
+}
+.pane-progress::before,
+.loading-line::before {
+  animation-delay: var(--progress-phase, 0ms);
+}
+/* The delay keeps instant git calls from flashing the bar. */
+body.busy #progress,
+body.loading #progress,
+body.refreshing #progress {
+  opacity: 1;
+  transition-delay: 0.15s;
+}
+@keyframes scm-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(170%);
+  }
+}
+#app {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}

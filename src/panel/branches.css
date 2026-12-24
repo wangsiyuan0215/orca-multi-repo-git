@@ -1,0 +1,103 @@
+/* Repositories pane: branch sync states, gone / current markers, incoming and outgoing groups. */
+.behind {
+  color: var(--scm-behind);
+}
+.ahead {
+  color: var(--scm-ahead);
+}
+.ref.behind > button.grow,
+.ref.behind .branch-icon,
+.ref.behind .dir,
+.ref.behind .when {
+  color: var(--scm-behind);
+}
+.ref.ahead > button.grow,
+.ref.ahead .branch-icon,
+.ref.ahead .dir,
+.ref.ahead .when {
+  color: var(--scm-ahead);
+}
+.branch-icon {
+  position: relative;
+}
+.ref.tracked .branch-icon::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--orca-foreground);
+  box-shadow: 0 0 0 1.5px var(--orca-background);
+}
+.ref.behind .branch-icon::after {
+  background: var(--scm-behind);
+}
+.ref.ahead .branch-icon::after {
+  background: var(--scm-ahead);
+}
+.ref.gone > button.grow,
+.ref.gone .branch-icon,
+.ref.gone .dir,
+.ref.gone .when {
+  color: var(--scm-gone);
+}
+.gone-mark {
+  display: inline-flex;
+  flex: none;
+  margin-left: 6px;
+  color: var(--scm-gone);
+}
+.gone-mark svg {
+  width: 13px;
+  height: 13px;
+}
+.gone-mark.end {
+  margin-left: auto;
+  padding-left: 6px;
+}
+.current-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
+  color: var(--orca-muted-foreground);
+}
+.current-mark svg {
+  width: 14px;
+  height: 14px;
+}
+.pane.branches .repo-body > .empty {
+  padding-left: calc(var(--indent) + 20px);
+}
+.pane.branches .ref-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 2 + 40px);
+}
+.pane.branches .commit-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 3 + 28px);
+}
+.pane.branches .range-body > .empty,
+.pane.branches .range-body .commit-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 4 + 28px);
+}
+.range-body > .load-more {
+  margin-left: calc(var(--indent) + var(--step) * 3 + 4px);
+}
+.range.incoming .range-icon {
+  color: var(--scm-behind);
+}
+.range.outgoing .range-icon {
+  color: var(--scm-ahead);
+}
+.range-sep {
+  width: 16px;
+  margin: 6px 0 6px calc(var(--indent) + var(--step) * 2 + 20px);
+  border-top: 1px solid color-mix(in srgb, var(--orca-foreground) 30%, transparent);
+}
+.range-body .commit-body::before {
+  left: calc(var(--indent) + var(--step) * 3 + 8px);
+}
