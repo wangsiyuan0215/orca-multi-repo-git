@@ -1683,7 +1683,12 @@ function runBlock(item, run) {
     actions.append(iconBtn(chrome('rotate-cw'), t('Re-run Failed Jobs'), () => actionOp(item, run, 'rerunFailed')))
   }
   actions.append(iconBtn(chrome('external-link'), t('Open on GitHub'), () => openUrl(run.url)))
-  const more = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(more, runMenu(item, run)))
+  const more = iconBtn(chrome('ellipsis'), t('More Actions…'), () => {
+    state.selected = 'j:' + key
+    for (const el of app.querySelectorAll('.selected')) el.classList.remove('selected')
+    row.classList.add('selected')
+    openMenu(more, runMenu(item, run))
+  })
   more.setAttribute('aria-haspopup', 'menu')
   actions.append(more)
   row.append(actions)
@@ -1948,10 +1953,16 @@ function pickRef(repo, key, range) {
 }
 
 document.addEventListener('pointerdown', (event) => {
-  if (!state.selected.startsWith('c:') || menuContains(event.target) || confirmEl.contains(event.target)) return
-  if (event.target.closest?.('.file.selected')) return
-  state.selected = ''
-  for (const el of app.querySelectorAll('.file.selected')) el.classList.remove('selected')
+  if (!state.selected || menuContains(event.target) || confirmEl.contains(event.target)) return
+  if (state.selected.startsWith('c:')) {
+    if (event.target.closest?.('.file.selected')) return
+    state.selected = ''
+    for (const el of app.querySelectorAll('.file.selected')) el.classList.remove('selected')
+  } else if (state.selected.startsWith('j:')) {
+    if (event.target.closest?.('.commit.run.selected')) return
+    state.selected = ''
+    for (const el of app.querySelectorAll('.commit.run.selected')) el.classList.remove('selected')
+  }
 })
 
 function selectable(row, key) {
