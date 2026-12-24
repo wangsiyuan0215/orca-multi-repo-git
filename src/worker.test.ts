@@ -847,10 +847,12 @@ test('reveals a changed file with each platform file manager and copies its patc
     if (platform.value === 'win32') {
       // Windows cannot run nodeBin's .cmd stubs via spawnSync; copies of a real exe cover the spawn path.
       const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe')
-      for (const name of ['open.exe', 'xdg-open.exe']) copyFileSync(exe, join(tools, name))
+      for (const name of ['open.exe', 'explorer.exe', 'xdg-open.exe']) copyFileSync(exe, join(tools, name))
       process.env.PATH = tools
       try {
         Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+        assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), { revealed: true })
+        Object.defineProperty(process, 'platform', platform)
         assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), { revealed: true })
         Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
         assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), { revealed: true })

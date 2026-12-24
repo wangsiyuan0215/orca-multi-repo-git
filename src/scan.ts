@@ -11,11 +11,12 @@ export function findRepos(root: string, options: { maxDepth?: number; maxRepos?:
   return scanRepos(root, options).repos
 }
 
+/** An unreadable or missing folder reads as empty: no repo in it, nothing to walk. */
 export function readDirEntries(dir: string) {
   try {
     return readdirSync(dir, { withFileTypes: true })
   } catch {
-    return null
+    return []
   }
 }
 
@@ -34,7 +35,6 @@ export function scanRepos(
       return
     }
     const entries = readDirEntries(dir)
-    if (!entries) return
     if (entries.some((entry) => entry.name === '.git')) found.push(dir)
     const children = entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name))
     if (depth >= maxDepth) {
@@ -56,7 +56,6 @@ export function scanRepos(
     }
     probes++
     const entries = readDirEntries(dir)
-    if (!entries) return false
     if (entries.some((entry) => entry.name === '.git')) return true
     return entries.some(
       (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name) && hasRepo(join(dir, entry.name), depth + 1)

@@ -1050,9 +1050,9 @@ test('reads directory entries only for real directories', () => {
   try {
     const file = join(root, 'file.txt')
     writeFileSync(file, 'x\n')
-    assert.equal(readDirEntries(file), null)
-    assert.equal(readDirEntries(join(root, 'missing')), null)
-    assert.deepEqual(readDirEntries(root)?.map((entry) => entry.name), ['file.txt'])
+    assert.deepEqual(readDirEntries(file), [])
+    assert.deepEqual(readDirEntries(join(root, 'missing')), [])
+    assert.deepEqual(readDirEntries(root).map((entry) => entry.name), ['file.txt'])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
