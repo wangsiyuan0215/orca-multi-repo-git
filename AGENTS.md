@@ -89,7 +89,8 @@ Baseline one poll (15 repos expanded, 40 dirty files each, + one commit list): *
 - **Requests must not build a snapshot.** `requireLocalWorkspace` only resolves the workspace; `withRepo` checks against `knownRepos()` (30 s TTL, forced re-walk only when a path is unknown).
 - One `git status` per repo for summaries (upstream comes from the `-b` header); one `for-each-ref` for all refs. Do not add per-repo git calls to the poll path without measuring.
 - Icons are cached by basename; settings re-read at most every 2 s.
-- The panel skips `render()` when the JSON of its data is unchanged (minute bucket included so relative times refresh).
+- The panel skips `render()` when the JSON of its data is unchanged (minute bucket included so relative times refresh), and otherwise patches the DOM instead of replacing it, so unchanged rows are not repainted.
+- A ref change keeps the loaded commits and files on screen and reloads them in the background; never clear a cache that is on screen (it blanks the list for a frame).
 
 To re-measure: temporarily add a `src/zz-bench.test.ts` that builds a synthetic workspace and times `scm.snapshot` + `scm.repo` per repo through `mountWorker`; delete it afterwards (it adds ~40 s to `orca plugin test`).
 
@@ -234,5 +235,5 @@ Every feature must account for platform differences at both the **host** level a
 - Repo detail and mutations still use `spawnSync`, so one slow repo blocks other requests while it runs.
 - `findRepos` walks the whole workspace, skipping only `.git` and `node_modules`; new nested repos appear within 30 s.
 - Every changed file carries its icon SVG in each poll; switch to an icon map if a huge change set nears the 1 MiB worker result.
-- The panel rebuilds the DOM on each data change (no diffing); collapsing has no exit animation.
+- The panel builds a fresh tree on each data change and `patch()` morphs `#app` into it: equal subtrees stay, plain containers update in place, elements with handlers (tracked through `addEventListener`) are kept or swapped whole because their handlers close over their own subtree. Never reach a row through an ancestor captured at build time, and mirror any DOM property state the render depends on into an attribute (see the commit box's `data-value`). Collapsing has no exit animation.
 - Polling every 4 s; Orca has no git status event.

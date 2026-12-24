@@ -259,6 +259,53 @@ const state = {
 }
 
 const app = document.getElementById('app')
+
+// Elements with handlers. Handlers close over their own subtree, so patch() keeps or swaps such an element whole.
+const wired = new WeakSet()
+const addListener = Element.prototype.addEventListener
+Element.prototype.addEventListener = function (...args) {
+  wired.add(this)
+  return addListener.apply(this, args)
+}
+
+/**
+ * Turns `parent`'s children into `next` touching only what changed, so unchanged rows keep their hover, focus,
+ * scroll, animations and paint (a full rebuild flickers). Equal subtrees stay; plain containers update in place.
+ */
+function patch(parent, next) {
+  const old = [...parent.childNodes]
+  let i = 0
+  for (const node of next) {
+    // ponytail: equality look-ahead is capped at 64 siblings; a larger insert in a long list is rebuilt instead of kept
+    let match = -1
+    for (let j = i; j < old.length && j < i + 64; j++) {
+      if (old[j].isEqualNode(node)) {
+        match = j
+        break
+      }
+    }
+    if (match >= 0) {
+      while (i < match) old[i++].remove()
+      i++
+      continue
+    }
+    const cur = old[i]
+    if (cur?.nodeType === 3 && node.nodeType === 3) {
+      cur.nodeValue = node.nodeValue
+      i++
+      continue
+    }
+    if (cur?.nodeType === 1 && node.nodeType === 1 && cur.tagName === node.tagName && !wired.has(cur) && !wired.has(node)) {
+      for (const { name } of [...cur.attributes]) if (!node.hasAttribute(name)) cur.removeAttribute(name)
+      for (const { name, value } of node.attributes) if (cur.getAttribute(name) !== value) cur.setAttribute(name, value)
+      patch(cur, [...node.childNodes])
+      i++
+      continue
+    }
+    parent.insertBefore(node, cur || null)
+  }
+  while (i < old.length) old[i++].remove()
+}
 const toastsEl = document.getElementById('toasts')
 const confirmEl = document.getElementById('confirm')
 let confirmAnswer = null
@@ -332,17 +379,18 @@ function refresh(force) {
 }
 
 let uiChromeAt = 0
+const staleFiles = new Set()
 
 async function doRefresh(force, token) {
   setBusy(true, force)
+  let chromeChanged = false
   try {
     if (!state.uiChrome || force || Date.now() - uiChromeAt > 2000) {
       const uiChrome = await orca.plugin.request('scm.ui')
       if (token !== refreshSeq) return
-      const chromeChanged = JSON.stringify(uiChrome) !== JSON.stringify(state.uiChrome)
+      chromeChanged = JSON.stringify(uiChrome) !== JSON.stringify(state.uiChrome)
       state.uiChrome = uiChrome
       uiChromeAt = Date.now()
-      if (chromeChanged) state.details = {}
     }
     const snapshot = await orca.plugin.request('scm.snapshot')
     if (token !== refreshSeq) return
@@ -354,6 +402,7 @@ async function doRefresh(force, token) {
       state.details = {}
       state.commits = {}
       state.files = {}
+      staleFiles.clear()
       state.repoErrors = {}
       state.refTokens = {}
       state.commitRefs = {}
@@ -380,7 +429,8 @@ async function doRefresh(force, token) {
           return
         }
         const cached = state.details[repo.path]
-        if (!force && cached && cached.token === repo.token && cached.refsToken === repo.refsToken) return
+        // A new icon theme reloads the details in place (their file icons) instead of clearing them first.
+        if (!force && !chromeChanged && cached && cached.token === repo.token && cached.refsToken === repo.refsToken) return
         try {
           await loadRepo(repo.path, token)
           if (token === refreshSeq) state.repoErrors[repo.path] = ''
@@ -405,7 +455,7 @@ async function doRefresh(force, token) {
       Object.keys(state.ui.open)
         .filter((key) => state.ui.open[key] && key.startsWith('k:') && known.has(splitKey(key.slice(2))[0]))
         .map((key) => {
-          if (state.files[key.slice(2)]) return Promise.resolve()
+          if (state.files[key.slice(2)] && !staleFiles.has(key.slice(2))) return Promise.resolve()
           return loadCommitFiles(key.slice(2), token).catch(() => {
             if (token === refreshSeq) state.ui.open[key] = false
           })
@@ -428,10 +478,10 @@ function trackRepoTokens(snapshot) {
   for (const repo of snapshot.repos) {
     known.add(repo.path)
     const previous = state.refTokens[repo.path]
+    // Keep showing the old commits and files until the reload replaces them, so open lists never blank out (flicker).
     if (previous !== undefined && previous !== repo.refsToken) {
-      for (const key of Object.keys(state.commits)) if (key.startsWith(repo.path + '|')) delete state.commits[key]
       for (const key of Object.keys(state.commitRefs)) if (key.startsWith(repo.path + '|')) delete state.commitRefs[key]
-      for (const key of Object.keys(state.files)) if (key.startsWith(repo.path + '|')) delete state.files[key]
+      for (const key of Object.keys(state.files)) if (key.startsWith(repo.path + '|')) staleFiles.add(key)
       for (const key of Object.keys(cardCache)) if (key.startsWith(repo.path + '|')) delete cardCache[key]
     }
     state.refTokens[repo.path] = repo.refsToken
@@ -519,7 +569,7 @@ async function toggle(kind, path) {
     try {
       if (kind === 'r') await paneLoading('branches', () => loadCommits(path))
       else if (kind === 'k') {
-        if (!state.files[path]) await paneLoading('branches', () => loadCommitFiles(path))
+        if (!state.files[path] || staleFiles.has(path)) await paneLoading('branches', () => loadCommitFiles(path))
       } else await loadRepo(path)
       state.error = ''
     } catch (error) {
@@ -600,7 +650,9 @@ async function loadCommitFiles(key, token = refreshSeq) {
   const path = splitKey(key)[0]
   const hash = key.slice(key.lastIndexOf('|') + 1)
   const files = await orca.plugin.request('scm.commitFiles', { path, hash })
-  if (token === refreshSeq) state.files[key] = files
+  if (token !== refreshSeq) return
+  state.files[key] = files
+  staleFiles.delete(key)
 }
 
 const ACTIONS_POLL_MS = 30000
@@ -882,38 +934,30 @@ function render(force) {
   if (!force && data === renderedData) return
   renderedData = data
   if (force) queueMicrotask(() => (state.toggled = null))
-  hideTip()
-  const snapshot = state.snapshot
   if (state.error && state.error !== toastShown) showToast(t(state.error))
   toastShown = state.error
-  const scroll = [...app.querySelectorAll('.pane-body')].map((el) => [el.parentElement.className.split(' ')[1], el.scrollTop])
-  app.replaceChildren()
-  queueMicrotask(() => {
-    for (const [key, top] of scroll) {
-      const el = app.querySelector('.pane.' + key + ' > .pane-body')
-      if (el) el.scrollTop = top
-    }
-  })
+  // Replaced spinners and progress lines resume on one shared clock instead of restarting at 0° / the left edge.
+  const now = performance.now()
+  document.documentElement.style.setProperty('--spin-phase', -(now % 800) + 'ms')
+  document.documentElement.style.setProperty('--progress-phase', -(now % 1400) + 'ms')
   document.documentElement.style.setProperty('--branches-h', Math.max(120, state.ui.branchesH) + 'px')
   document.documentElement.style.setProperty('--actions-h', Math.max(120, state.ui.actionsH) + 'px')
-  if (!snapshot) {
-    app.append(empty(t('Loading…')))
-    return
-  }
-  if (snapshot.unsupported) {
-    app.append(empty(t(snapshot.unsupported)))
-    return
-  }
-  if (snapshot.repos.length === 0) {
-    app.append(empty(t(snapshot.scanNote || 'No Git repositories in this workspace.')))
-    return
-  }
-  if (snapshot.scanNote) app.append(empty(t(snapshot.scanNote)))
-  app.append(pane('changes', t('Changes'), snapshot, renderChanges))
-  if (state.ui.changes && state.ui.branches) app.append(sash('branches'))
-  app.append(pane('branches', t('Repositories'), snapshot, renderBranches))
-  if (state.ui.actions && (state.ui.changes || state.ui.branches)) app.append(sash('actions'))
-  app.append(pane('actions', 'GitHub Actions', snapshot, renderActions))
+  patch(app, buildApp(state.snapshot))
+  if (tipAnchor && !tipAnchor.isConnected) hideTip()
+}
+
+function buildApp(snapshot) {
+  if (!snapshot) return [empty(t('Loading…'))]
+  if (snapshot.unsupported) return [empty(t(snapshot.unsupported))]
+  if (snapshot.repos.length === 0) return [empty(t(snapshot.scanNote || 'No Git repositories in this workspace.'))]
+  return [
+    snapshot.scanNote && empty(t(snapshot.scanNote)),
+    pane('changes', t('Changes'), snapshot, renderChanges),
+    state.ui.changes && state.ui.branches && sash('branches'),
+    pane('branches', t('Repositories'), snapshot, renderBranches),
+    state.ui.actions && (state.ui.changes || state.ui.branches) && sash('actions'),
+    pane('actions', 'GitHub Actions', snapshot, renderActions)
+  ].filter(Boolean)
 }
 
 function pane(key, title, snapshot, body) {
@@ -1330,10 +1374,12 @@ function commitBox(repo) {
   box.className = 'commit-box'
   const message = document.createElement('textarea')
   message.value = state.messages[repo.path] || ''
+  // isEqualNode ignores .value: mirror the draft so patch() swaps the box when it is cleared or generated.
+  message.dataset.value = message.value
   message.placeholder = t('Message (⌘↵ to commit on "{0}")', repo.branch)
   message.setAttribute('aria-label', t('Commit message for {0}', repo.name))
   message.addEventListener('input', () => {
-    state.messages[repo.path] = message.value
+    state.messages[repo.path] = message.dataset.value = message.value
   })
   message.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -2277,8 +2323,11 @@ function bindTip(button, label) {
   button.addEventListener('blur', hideTip)
 }
 
+let tipAnchor = null
+
 function showTip(anchor, label) {
   if (!menu.hidden || !picker.hidden || !confirmEl.hidden) return
+  tipAnchor = anchor
   tip.hidden = false
   tip.textContent = label
   place(tip, anchor.getBoundingClientRect())
@@ -2295,6 +2344,7 @@ function place(el, box) {
 }
 
 function hideTip() {
+  tipAnchor = null
   tip.hidden = true
 }
 
