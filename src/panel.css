@@ -638,11 +638,13 @@ textarea {
   color: var(--orca-destructive);
 }
 .run:hover .row-actions,
-.run:focus-within .row-actions {
+.run:focus-within .row-actions,
+.run.selected .row-actions {
   display: flex;
 }
 .run:hover .when,
-.run:focus-within .when {
+.run:focus-within .when,
+.run.selected .when {
   display: none;
 }
 .badge.failed {
@@ -1083,7 +1085,8 @@ button.sync-count:hover {
   color: var(--orca-destructive);
 }
 .file:hover .status,
-.file:focus-within .status {
+.file:focus-within .status,
+.file.selected .status {
   display: none;
 }
 .row-actions {
@@ -1091,9 +1094,11 @@ button.sync-count:hover {
 }
 .file:hover .row-actions,
 .file:focus-within .row-actions,
+.file.selected .row-actions,
 .ref:hover .row-actions,
 .ref:focus-within .row-actions,
-.ref.operating .row-actions {
+.ref.operating .row-actions,
+.ref.selected .row-actions {
   display: flex;
 }
 .ref.current .name,
