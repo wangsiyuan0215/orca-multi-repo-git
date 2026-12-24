@@ -1,8 +1,8 @@
 // Trusted worker: resolve the focused local workspace, scan its git repos, and
 // run git only on paths that scan returned.
 import { execFile, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { commandLine, generateCommitMessage, stopCommitMessage } from './commit-ai'
 import {
@@ -34,7 +34,9 @@ import {
   summarizeRepos,
   syncRepo,
   unstageFile,
-  workspaceRelative
+  isInside,
+  workspaceRelative,
+  writeRevisionFile
 } from './git'
 import { readActions, readJobs, runAction } from './github'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
@@ -224,7 +226,16 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const path = repoPath(input)
     const file = filePath(input)
     const group = optionalGroup(input)
+    const hash = field(input, 'hash')
     return withRepo(workspace, path, async () => {
+      if (hash) {
+        // git prints the real path, so compare against the real workspace path (macOS /var vs /private/var, symlinked folders).
+        const copy = realpathSync(writeRevisionFile(path, hash, file))
+        const root = realpathSync(workspace.path)
+        if (!isInside(root, copy)) throw fail('action_failed', 'This repository keeps its git folder outside the workspace, so Orca cannot open that version.')
+        await orca.host.call('editor.open', { workspaceId: workspace.id, path: relative(root, copy).split(sep).join('/') })
+        return { opened: true as const }
+      }
       const rel = workspaceRelative(workspace.path, path, file)
       // shortcut: editor.openDiff is not in host API 1.10; open the native tab through the Orca CLI until it ships
       if (group && (await readRepoAsync(path)).files.some((item) => item.path === file && item.group === group)) {

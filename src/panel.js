@@ -24,6 +24,7 @@ const ZH = {
   'No branches yet': '还没有分支',
   'No commits': '没有提交',
   'Load more': '加载更多',
+  'This repository keeps its git folder outside the workspace, so Orca cannot open that version.': '这个仓库的 git 目录在工作区之外，Orca 无法打开该版本的文件。',
   Incoming: '待拉取',
   Outgoing: '待推送',
   '{0} commits to pull from {1}': '{0} 个提交待从 {1} 拉取',
@@ -1518,7 +1519,7 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
     open.append(dir)
   }
   open.title = file.path
-  open.addEventListener('click', () => openFile(repo, file.path, actions ? file.group : undefined))
+  open.addEventListener('click', () => openFile(repo, file.path, actions ? file.group : undefined, file.hash))
   const status = document.createElement('span')
   status.className = 'status ' + file.label
   status.textContent = file.label
@@ -2146,7 +2147,7 @@ function commitBlock(repo, item, commit, depth = 2) {
   const files = state.files[key]
   if (!files) body.append(loadingLine(t('Loading files…')))
   else if (!files.length) body.append(empty(t('No files')))
-  else body.append(fileList(repo, files, depth + 1, false, true))
+  else body.append(fileList(repo, files.map((file) => ({ ...file, hash: commit.hash })), depth + 1, false, true))
   wrap.append(body)
   return wrap
 }
@@ -2212,9 +2213,9 @@ async function generate(repo) {
   }
 }
 
-async function openFile(repo, file, group) {
+async function openFile(repo, file, group, hash) {
   try {
-    await orca.plugin.request('scm.open', group ? { path: repo.path, file, group } : { path: repo.path, file })
+    await orca.plugin.request('scm.open', { path: repo.path, file, ...(group && { group }), ...(hash && { hash }) })
   } catch (error) {
     state.error = error.message || String(error)
     render(true)

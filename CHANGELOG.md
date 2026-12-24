@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 — 2026-12-24
+
+### Bug Fixes
+
+- File names in any language (Chinese, Japanese, Korean, emoji…) now show as written in commit and stash file lists, instead of escapes like `\345\215…` with a stray `"`. Happened whenever Git's `core.quotepath` was on, its default (e.g. on Windows).
+- Clicking a file in a commit from another branch, or one the commit deleted, now opens that version of the file instead of failing with "file not found". A renamed file is listed once, under its new name.
+
 ## 1.8.0 — 2026-12-24
 
 ### Features

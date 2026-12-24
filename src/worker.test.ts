@@ -24,6 +24,37 @@ function initRepo(dir: string): void {
   git(dir, ['commit', '-m', 'init'])
 }
 
+test('refuses to open a commit version when the git folder is outside the workspace', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-sepgit-'))
+  const gitDir = mkdtempSync(join(tmpdir(), 'scm-sepgit-dir-'))
+  try {
+    git(root, ['init', '-b', 'main', '--separate-git-dir', join(gitDir, 'repo.git')])
+    git(root, ['config', 'user.email', 'git@example.test'])
+    git(root, ['config', 'user.name', 'Git Test'])
+    writeFileSync(join(root, 'README.md'), 'hello\n')
+    git(root, ['add', 'README.md'])
+    git(root, ['commit', '-m', 'init'])
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }], truncated: false },
+        'editor.open': { opened: true }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+      await assert.rejects(worker.request('scm.open', { path: root, file: 'README.md', hash: sha }), /git folder outside the workspace/)
+      assert.deepEqual(host.callsOf('editor.open'), [])
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(gitDir, { recursive: true, force: true })
+  }
+})
+
 test('lists local repos in the focused workspace and refuses unknown paths', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scm-worker-'))
   try {
@@ -108,6 +139,9 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     const opened = await worker.request('scm.open', { path: root, file: 'README.md' })
     assert.equal(opened.opened, true)
     assert.deepEqual(host.callsOf('editor.open'), [{ workspaceId: 'ws1', path: 'README.md' }])
+    const sha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+    await worker.request('scm.open', { path: root, file: 'README.md', hash: sha })
+    assert.deepEqual(host.callsOf('editor.open').at(-1), { workspaceId: 'ws1', path: `.git/orca-multi-repo-git/${sha}/README.md` })
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   } finally {

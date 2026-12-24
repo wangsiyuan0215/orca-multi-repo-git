@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, symlinkSync, utimesSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -34,7 +34,9 @@ import {
   readRepoAsync,
   unstageFile,
   summarizeRepos,
-  workspaceRelative
+  workspaceRelative,
+  writeRevisionFile,
+  REVISION_TTL_MS
 } from './git'
 import type { GitOp } from './protocol'
 import './test-support'
@@ -210,6 +212,21 @@ test('lists remotes, tags, stashes and commit files', () => {
     git(root, ['merge', '--no-ff', '-m', 'merge feat', 'feat'])
     const mergeHash = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
     assert.equal(readCommitFiles(root, mergeHash).some((file) => file.path === 'feat.txt'), true)
+
+    git(root, ['config', 'core.quotepath', 'true'])
+    const names = ['中文/日本語 ファイル.txt', 'Ελληνικά/한국어 😀.md', 'العربية.txt', ...(process.platform === 'win32' ? [] : ['quote"d\tname.txt'])]
+    for (const name of names) {
+      mkdirSync(join(root, name, '..'), { recursive: true })
+      writeFileSync(join(root, name), name)
+    }
+    git(root, ['add', '--', ...names])
+    git(root, ['mv', 'main.txt', 'Русский.txt'])
+    git(root, ['commit', '-q', '-m', 'i18n'])
+    const i18nHash = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+    const i18nFiles = readCommitFiles(root, i18nHash)
+    assert.deepEqual(i18nFiles.map((file) => file.path).sort(), [...names, 'Русский.txt'].sort())
+    assert.equal(i18nFiles.find((file) => file.path === 'Русский.txt')?.label, 'R')
+    git(root, ['reset', '-q', '--hard', 'HEAD~1'])
     checkoutRef(root, 'v1', 'tag')
     const head = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' })
     assert.equal((head.stdout || '').trim(), 'HEAD')
@@ -368,6 +385,43 @@ test('aborts and continues every in-progress operation, applies stashes and sets
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(patchFile, { force: true })
+  }
+})
+
+test('writes a file as of a commit or stash for the editor', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-revision-'))
+  try {
+    initRepo(root)
+    const bytes = Buffer.from([0, 255, 1, 0xe4, 0xb8])
+    mkdirSync(join(root, '中文'))
+    writeFileSync(join(root, '中文', '图 片.bin'), bytes)
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-q', '-m', 'bin'])
+    const rev = () => spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+    const added = rev()
+    git(root, ['rm', '-q', '中文/图 片.bin'])
+    git(root, ['commit', '-q', '-m', 'drop'])
+    const dropped = rev()
+
+    const copy = writeRevisionFile(root, added.slice(0, 7), '中文/图 片.bin')
+    assert.equal(copy, join(realpathSync(root), '.git', 'orca-multi-repo-git', added, '中文', '图 片.bin'))
+    assert.deepEqual(readFileSync(copy), bytes)
+    assert.deepEqual(readFileSync(writeRevisionFile(root, dropped, '中文/图 片.bin')), bytes)
+
+    writeFileSync(join(root, 'new.txt'), 'n\n')
+    git(root, ['stash', '-u'])
+    assert.equal(readFileSync(writeRevisionFile(root, 'stash@{0}', 'new.txt'), 'utf8'), 'n\n')
+    assert.throws(() => writeRevisionFile(root, added, 'nope.txt'), /not in that commit/)
+    assert.throws(() => writeRevisionFile(root, 'HEAD', 'README.md'), /Invalid commit/)
+
+    const old = new Date(Date.now() - REVISION_TTL_MS - 60_000)
+    utimesSync(join(root, '.git', 'orca-multi-repo-git', added), old, old)
+    writeRevisionFile(root, dropped, 'README.md')
+    assert.equal(existsSync(join(root, '.git', 'orca-multi-repo-git', added)), false)
+    assert.equal(existsSync(join(root, '.git', 'orca-multi-repo-git', dropped)), true)
+    assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).stdout, '')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

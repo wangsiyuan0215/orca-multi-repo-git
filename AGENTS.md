@@ -74,7 +74,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `scm.patch`          | `git format-patch -1 --stdout` (or `stash show -p`) for "Create Patch…"       |
 | `scm.generate`       | AI commit message with Orca's configured agent, model and agentArgs         |
 | `scm.generateStop`   | Kills the running commit-message agent for that repo                         |
-| `scm.open`           | Opens a Changes file's native diff via the Orca CLI, otherwise `editor.open` |
+| `scm.open`           | Opens a Changes file's native diff via the Orca CLI, otherwise `editor.open`; with `hash`, writes that commit's/stash's copy to `<git dir>/orca-multi-repo-git/<sha>/` (pruned after 24 h) and opens it, since `editor.open` refuses paths outside the workspace |
 | `scm.actions`        | Per GitHub repo: last 10 runs of the checked-out branch, or the one picked via "View Actions" (`views`); `fresh` skips the 30 s cache |
 | `scm.actionJobs`     | `gh run view --json jobs` for a run `scm.actions` listed                      |
 | `scm.actionOp`       | `rerunFailed` / `rerun` / `cancel` on a listed run whose state allows it       |

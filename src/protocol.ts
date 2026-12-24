@@ -209,7 +209,8 @@ declare module 'orca' {
     'scm.commitFiles': { input: { path: string; hash: string }; output: ScmFile[] }
     'scm.commitInfo': { input: { path: string; hash: string }; output: ScmCommitInfo }
     'scm.patch': { input: { path: string; hash: string } | { path: string; file: string; group: FileGroup }; output: { patch: string } }
-    'scm.open': { input: { path: string; file: string; group?: FileGroup }; output: { opened: true } }
+    /** `hash` opens the file as of that commit or stash (a copy in the repo's git dir) instead of the working tree. */
+    'scm.open': { input: { path: string; file: string; group?: FileGroup; hash?: string }; output: { opened: true } }
     /** Shows the file in Finder / File Explorer; Linux opens its folder. */
     'scm.reveal': { input: { path: string; file: string }; output: { revealed: true } }
     'scm.copy': { input: { text: string }; output: { copied: true } }

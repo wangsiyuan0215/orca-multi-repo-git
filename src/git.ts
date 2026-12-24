@@ -2,7 +2,7 @@
 // checked against the current workspace scan.
 import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmCommitRange, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
@@ -51,6 +51,40 @@ export function safeRepoFile(repo: string, file: string): string {
     if (realParent !== realRepo && !isInside(realRepo, realParent)) throw new GitError('File is outside the repository.')
   }
   return file
+}
+
+const REVISION_DIR = 'orca-multi-repo-git'
+export const REVISION_TTL_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Writes `file` as of commit or stash `hash` under `<git dir>/orca-multi-repo-git/<sha>/` and returns its absolute path,
+ * so Orca's editor can open a version that is not in the working tree. A file the commit deleted comes from its parent.
+ */
+export function writeRevisionFile(repo: string, hash: string, file: string): string {
+  safeHashOrStash(hash)
+  safeRepoFile(repo, file)
+  const sha = git(repo, ['rev-parse', '--verify', `${hash}^{commit}`]).trim()
+  const specs = [`${sha}:${file}`, `${sha}^:${file}`, ...(hash.startsWith('stash@') ? [`${sha}^3:${file}`] : [])]
+  let content: Buffer | null = null
+  for (const spec of specs) {
+    const shown = spawnSync(gitBin(), gitArgs(repo, ['show', spec]), { ...spawnOptions(GIT_TIMEOUT_MS, repo), encoding: 'buffer' })
+    if (shown.status === 0) {
+      content = shown.stdout
+      break
+    }
+  }
+  if (!content) throw new GitError(`${file} is not in that commit.`)
+  const root = join(git(repo, ['rev-parse', '--absolute-git-dir']).trim(), REVISION_DIR)
+  // shortcut: copies are pruned a day after they were written, not when their editor tab closes (Orca has no such event)
+  if (existsSync(root)) {
+    for (const entry of readdirSync(root)) {
+      if (Date.now() - statSync(join(root, entry)).mtimeMs > REVISION_TTL_MS) rmSync(join(root, entry), { recursive: true, force: true })
+    }
+  }
+  const target = join(root, sha, file)
+  mkdirSync(dirname(target), { recursive: true })
+  writeFileSync(target, content)
+  return target
 }
 
 export function workspaceRelative(workspace: string, repo: string, file: string): string {
@@ -628,17 +662,17 @@ export function readCommitInfo(repo: string, hash: string): ScmCommitInfo {
 export function readCommitFiles(repo: string, hash: string): ScmFile[] {
   safeHashOrStash(hash)
   const raw = hash.startsWith('stash@{')
-    ? git(repo, ['stash', 'show', '--name-status', '--include-untracked', hash])
-    : git(repo, ['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', '--diff-merges=first-parent', hash])
-  if (!raw.trim()) return []
-  return raw
-    .trim()
-    .split('\n')
-    .map((line) => {
-      const [label, path, renamed] = line.split('\t')
-      return { path: renamed || path || '', group: 'changes' as const, label: (label ?? 'M').slice(0, 1) }
-    })
-    .filter((file) => file.path)
+    ? git(repo, ['stash', 'show', '-z', '--name-status', '--include-untracked', hash])
+    : git(repo, ['diff-tree', '-z', '-M', '--no-commit-id', '--name-status', '-r', '--root', '--diff-merges=first-parent', hash])
+  const fields = raw.split('\0')
+  const files: ScmFile[] = []
+  // -z: `<status>\0<path>\0`, renames and copies add the new path; names are raw bytes, never quoted.
+  for (let i = 0; i < fields.length - 1; ) {
+    const label = String(fields[i++]).slice(0, 1)
+    if (label === 'R' || label === 'C') i++
+    files.push({ path: String(fields[i++]), group: 'changes', label })
+  }
+  return files
 }
 
 type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[]; token: string }
@@ -921,7 +955,7 @@ function untrackedPatch(repo: string, files: Pick<ScmFile, 'path' | 'group'>[]):
   for (const file of files) {
     if (file.group !== 'untracked') continue
     // --no-index exits 1 when the files differ, which is always the case here.
-    const shown = spawnSync(gitBin(), ['-C', repo, 'diff', '--no-index', '--', '/dev/null', file.path], spawnOptions(GIT_TIMEOUT_MS, repo)).stdout
+    const shown = spawnSync(gitBin(), gitArgs(repo, ['diff', '--no-index', '--', '/dev/null', file.path]), spawnOptions(GIT_TIMEOUT_MS, repo)).stdout
     chunks.push(shown || `diff --git a/${file.path} b/${file.path}\nnew file\n`)
     if (chunks.join('\n').length > 200_000) break
   }
@@ -944,6 +978,11 @@ function gitBin(): string {
   return gitBinary
 }
 
+// core.quotepath=false: print non-ASCII paths as UTF-8 instead of quoted octal escapes, whatever the user's git config says.
+function gitArgs(repo: string, args: string[]): string[] {
+  return ['-C', repo, '-c', 'core.quotepath=false', ...args]
+}
+
 function spawnOptions(timeout: number, repo: string) {
   const ceiling = dirname(resolve(repo))
   const existing = process.env.GIT_CEILING_DIRECTORIES
@@ -957,7 +996,7 @@ function spawnOptions(timeout: number, repo: string) {
 }
 
 function gitOk(repo: string, args: string[]): boolean {
-  return spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(GIT_TIMEOUT_MS, repo)).status === 0
+  return spawnSync(gitBin(), gitArgs(repo, args), spawnOptions(GIT_TIMEOUT_MS, repo)).status === 0
 }
 
 let gitActive = 0
@@ -979,7 +1018,7 @@ function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promi
   return withGitSlot(
     () =>
       new Promise((resolveGit, reject) => {
-        execFile(gitBin(), ['-C', repo, ...args], spawnOptions(timeout, repo), (error, stdout, stderr) => {
+        execFile(gitBin(), gitArgs(repo, args), spawnOptions(timeout, repo), (error, stdout, stderr) => {
           if (error) reject(new GitError((stderr || stdout || error.message).trim()))
           else resolveGit(stdout)
         })
@@ -990,7 +1029,7 @@ function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promi
 function git(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
   if (!existsSync(join(repo, '.git'))) throw new GitError(`Not a git repository: ${repo}`)
   // shortcut: mutations and repo detail still use spawnSync and block the worker per call; move them to gitAsync if a slow repo stalls other requests
-  const result = spawnSync(gitBin(), ['-C', repo, ...args], spawnOptions(timeout, repo))
+  const result = spawnSync(gitBin(), gitArgs(repo, args), spawnOptions(timeout, repo))
   if (result.error) throw new GitError(result.error.message)
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout || `git ${args[0]} failed`).trim()
