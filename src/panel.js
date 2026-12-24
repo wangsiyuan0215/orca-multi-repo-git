@@ -356,7 +356,7 @@ async function doRefresh(force, token) {
       state.actionsError = ''
       state.jobs = {}
       state.runPending = {}
-      startActions()
+      startActions(true)
     }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
     trackRepoTokens(snapshot)
@@ -587,9 +587,10 @@ async function loadCommitFiles(key, token = refreshSeq) {
 const ACTIONS_POLL_MS = 30000
 let actionsTimer = 0
 let actionsSeq = 0
+let actionsAbort = null
 
-function startActions() {
-  void loadActions(false)
+function startActions(fresh = false) {
+  void loadActions(fresh)
   scheduleActions()
 }
 
@@ -603,10 +604,13 @@ function scheduleActions() {
 }
 
 async function loadActions(fresh) {
-  if (!state.ui.actions || !state.snapshot?.workspaceId || state.snapshot.unsupported) return
+  actionsAbort?.abort()
+  actionsAbort = null
   const seq = ++actionsSeq
+  if (!state.ui.actions || !state.snapshot?.workspaceId || state.snapshot.unsupported) return
+  actionsAbort = new AbortController()
   try {
-    const actions = await orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000 })
+    const actions = await orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000, signal: actionsAbort.signal })
     if (seq !== actionsSeq) return
     state.actions = actions
     state.actionsError = ''

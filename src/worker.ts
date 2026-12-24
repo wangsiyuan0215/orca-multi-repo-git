@@ -44,6 +44,8 @@ type Workspace = { id: string; path: string }
 
 const locks = new Map<string, Promise<unknown>>()
 const repoCache = new Map<string, { at: number; repos: string[]; truncated: boolean }>()
+/** Per panel: the Actions request still running, aborted when that panel asks again. */
+const actionsRuns = new Map<string, AbortController>()
 // shortcut: new or deleted nested repos show up within this TTL, or at once when a request names an unknown one
 const REPO_SCAN_TTL_MS = 30_000
 const STATUS_POLL_MS = 4000
@@ -185,11 +187,18 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     })
   })
 
-  orca.panels.handle('scm.actions', async (input) => {
-    const workspace = await requireLocalWorkspace(orca)
-    const views = viewsOf(input)
-    const fresh = Boolean(input && typeof input === 'object' && (input as { fresh?: unknown }).fresh === true)
-    return readActions(knownRepos(workspace.path).map((path) => ({ path, view: views[path] })), fresh)
+  orca.panels.handle('scm.actions', async (input, { panel, signal }) => {
+    actionsRuns.get(panel.id)?.abort()
+    const run = new AbortController()
+    actionsRuns.set(panel.id, run)
+    try {
+      const workspace = await requireLocalWorkspace(orca)
+      const views = viewsOf(input)
+      const fresh = Boolean(input && typeof input === 'object' && (input as { fresh?: unknown }).fresh === true)
+      return await readActions(knownRepos(workspace.path).map((path) => ({ path, view: views[path] })), fresh, AbortSignal.any([signal, run.signal]))
+    } finally {
+      if (actionsRuns.get(panel.id) === run) actionsRuns.delete(panel.id)
+    }
   })
   orca.panels.handle('scm.actionJobs', async (input) => {
     const path = repoPath(input)

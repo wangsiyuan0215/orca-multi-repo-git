@@ -49,6 +49,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n')
 const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8')
 if (mode === 'auth') { process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\\n'); process.exit(4) }
 if (mode === 'fail') { process.stderr.write('HTTP 404: Not Found\\nmore detail\\n'); process.exit(1) }
+if (mode === 'slow') setTimeout(() => {}, 60000)
 if (args[1] === 'list') process.stdout.write(${JSON.stringify(JSON.stringify(RUNS))})
 if (args[0] === 'api') process.stdout.write(${JSON.stringify(JSON.stringify({ jobs: JOBS }))})
 `
@@ -62,6 +63,10 @@ const calls = (log: string): string[][] =>
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as string[])
+
+async function waitForCalls(log: string, count: number): Promise<void> {
+  while (calls(log).length < count) await new Promise((done) => setTimeout(done, 20))
+}
 
 test('parses github.com remotes only', () => {
   assert.equal(githubSlug('git@github.com:me/demo.git'), 'me/demo')
@@ -175,6 +180,22 @@ test('lists runs per viewed branch, re-runs and cancels only listed runs', async
     assert.deepEqual([moved.slug, moved.branch], ['me/other', 'main'])
     assert.deepEqual(calls(gh.log).at(-1), ['run', 'rerun', '11', '-R', 'me/other'])
 
+    // Aborting kills the running gh; the aborted load is neither cached nor reported as a repo error.
+    gh.mode('slow')
+    const stop = new AbortController()
+    const slow = readActions([{ path: repo }], true, stop.signal)
+    const count = calls(gh.log).length
+    await waitForCalls(gh.log, count + 1)
+    const started = Date.now()
+    stop.abort()
+    await assert.rejects(slow, { name: 'AbortError' })
+    assert.equal(Date.now() - started < 5000, true)
+    await assert.rejects(readActions([{ path: repo }], false, stop.signal), { name: 'AbortError' })
+    assert.equal(calls(gh.log).length, count + 1)
+    gh.mode('ok')
+    assert.equal((await readActions([{ path: repo }])).repos[0]?.runs.length, 3)
+    assert.equal(calls(gh.log).length, count + 2)
+
     gh.mode('fail')
     const failed = await readActions([{ path: repo }], true)
     assert.equal(failed.repos[0]?.error, 'HTTP 404: Not Found')
@@ -215,6 +236,16 @@ test('serves Actions requests for scanned repos only', async () => {
     assert.equal(snap.repos[0]?.branch, 'main')
     assert.equal((await worker.request('scm.actions', {} as never)).repos.length, 1)
     assert.equal((await worker.request('scm.actions', { views: 'x' } as never)).repos.length, 1)
+
+    // A newer Actions request from the same panel aborts the one still running.
+    gh.mode('slow')
+    const count = calls(gh.log).length
+    const stale = assert.rejects(worker.request('scm.actions', { fresh: true }), /abort/i)
+    await waitForCalls(gh.log, count + 1)
+    gh.mode('ok')
+    const latest = await worker.request('scm.actions', {})
+    assert.equal(latest.repos[0]?.runs.length, 3)
+    await stale
     const { jobs } = await worker.request('scm.actionJobs', { path: root, runId: 11 })
     assert.equal(jobs.length, 3)
     const after = await worker.request('scm.actionOp', { path: root, runId: 11, op: 'rerunFailed' })

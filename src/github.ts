@@ -42,7 +42,7 @@ class GhUnavailable extends Error {
 }
 
 // shortcut: one entry per repo + viewed branch, never pruned; bounded by the branches someone picks to view
-const cache = new Map<string, { at: number; value: Promise<RepoActions | null> }>()
+const cache = new Map<string, { at: number; value: Promise<RepoActions | null>; signal?: AbortSignal }>()
 // shortcut: one entry per run attempt someone expanded, never pruned; a few KB each
 const jobsCache = new Map<string, { at: number; final: boolean; value: Promise<ActionJob[]> }>()
 
@@ -64,16 +64,17 @@ export function stateOf(status: string, conclusion: string | null): RunState {
   return FAILED.has(result) ? 'failed' : 'idle'
 }
 
-export async function readActions(repos: { path: string; view?: string }[], fresh = false): Promise<ActionsSnapshot> {
+export async function readActions(repos: { path: string; view?: string }[], fresh = false, signal?: AbortSignal): Promise<ActionsSnapshot> {
   let gh: ActionsSnapshot['gh'] = 'ok'
   const rows = await mapLimit(repos, ACTIONS_CONCURRENCY, async ({ path, view }) => {
     try {
-      return await cached(path, view, fresh)
+      return await cached(path, view, fresh, signal)
     } catch (error) {
       if (error instanceof GhUnavailable) gh = error.state
       return null
     }
   })
+  signal?.throwIfAborted()
   return { gh, repos: gh === 'ok' ? rows.filter((row): row is RepoActions => row !== null) : [] }
 }
 
@@ -106,19 +107,20 @@ export async function runAction(path: string, runId: number, op: ActionOp): Prom
   return (await cached(path, view, true)) ?? repo
 }
 
-function cached(path: string, view: string | undefined, fresh: boolean): Promise<RepoActions | null> {
+function cached(path: string, view: string | undefined, fresh: boolean, signal?: AbortSignal): Promise<RepoActions | null> {
   const key = path + '\0' + (view ?? '')
   const hit = cache.get(key)
-  if (hit && !fresh && Date.now() - hit.at < ACTIONS_TTL_MS) return hit.value
-  const value = loadRepo(path, view)
-  cache.set(key, { at: Date.now(), value })
+  if (hit && !fresh && !hit.signal?.aborted && Date.now() - hit.at < ACTIONS_TTL_MS) return hit.value
+  const value = loadRepo(path, view, signal)
+  cache.set(key, { at: Date.now(), value, signal })
   value.catch(() => {
     if (cache.get(key)?.value === value) cache.delete(key)
   })
   return value
 }
 
-async function loadRepo(path: string, view: string | undefined): Promise<RepoActions | null> {
+async function loadRepo(path: string, view: string | undefined, signal?: AbortSignal): Promise<RepoActions | null> {
+  signal?.throwIfAborted()
   const target = await readBranchRemote(path, view)
   const slug = githubSlug(target.remoteUrl)
   if (!slug) return null
@@ -126,11 +128,11 @@ async function loadRepo(path: string, view: string | undefined): Promise<RepoAct
   if (!target.branch) return repo
   try {
     const raw = JSON.parse(
-      await gh(['run', 'list', '-R', slug, '--branch', target.branch, '--limit', String(RUN_LIMIT), '--json', RUN_FIELDS])
+      await gh(['run', 'list', '-R', slug, '--branch', target.branch, '--limit', String(RUN_LIMIT), '--json', RUN_FIELDS], signal)
     ) as RawRun[]
     repo.runs = raw.map(toRun)
   } catch (error) {
-    if (error instanceof GhUnavailable) throw error
+    if (error instanceof GhUnavailable || signal?.aborted) throw error
     repo.error = error instanceof Error ? error.message : String(error)
   }
   return repo
@@ -179,7 +181,7 @@ function time(value: string | null | undefined): number | null {
   return ms > 0 ? ms : null
 }
 
-function gh(args: string[]): Promise<string> {
+function gh(args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolveGh, reject) => {
     const bin = findBinary(process.env.MULTI_REPO_GIT_GH || 'gh')
     if (!bin) throw new GhUnavailable('missing')
@@ -187,6 +189,8 @@ function gh(args: string[]): Promise<string> {
     const options = {
       encoding: 'utf8' as const,
       timeout: GH_TIMEOUT_MS,
+      // shortcut: abort kills only the direct child; a .cmd/.bat MULTI_REPO_GIT_GH shim on Windows leaves its gh running
+      signal,
       maxBuffer: 8 * 1024 * 1024,
       windowsVerbatimArguments: command.windowsVerbatimArguments,
       env: { ...process.env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }
