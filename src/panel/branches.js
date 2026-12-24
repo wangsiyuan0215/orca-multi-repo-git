@@ -316,7 +316,9 @@ function fastForwardable(item) {
 }
 
 function fetchRef(repo, item) {
-  return fastForwardable(item) ? gitOp(repo, 'pullBranch', { ref: item.name }) : () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000)
+  if (fastForwardable(item)) return gitOp(repo, 'pullBranch', { ref: item.name })
+  const ref = item.kind === 'remote' ? item.name : undefined
+  return () => run(repo.path, 'scm.fetch', { path: repo.path, ref }, 120000)
 }
 
 function canPull(item) {

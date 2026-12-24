@@ -631,6 +631,13 @@ textarea {
 .repo-head {
   padding: 0 4px 0 calc(var(--indent) + 2px);
 }
+/* Keeps the right-hand buttons clear of the overlay scrollbar of the Repositories list. */
+.pane.branches .repo-head {
+  padding-right: 12px;
+}
+.pane.branches :is(.ref, .commit, .file, .folder) {
+  padding-right: 16px;
+}
 .repo-body {
   --indent: 32px;
 }

@@ -127,6 +127,8 @@ export type GitOp =
   | 'createBranch'
   | 'createTag'
   | 'deleteTag'
+  /** `ref` is a remote-tracking branch such as `origin/feature`; deletes it on that remote. */
+  | 'deleteRemoteBranch'
   | 'stash'
   | 'stashApply'
   | 'stashPop'
@@ -200,7 +202,8 @@ declare module 'orca' {
     'scm.generate': { input: { path: string }; output: { message: string } }
     'scm.generateStop': { input: { path: string }; output: { stopped: boolean } }
     'scm.pull': { input: { path: string }; output: ScmRepoDetail }
-    'scm.fetch': { input: { path: string }; output: ScmRepoDetail }
+    /** With `ref` (a remote-tracking branch), fetches only that branch's remote. */
+    'scm.fetch': { input: { path: string; ref?: string }; output: ScmRepoDetail }
     'scm.push': { input: { path: string; branch?: string }; output: ScmRepoDetail }
     'scm.sync': { input: { path: string }; output: ScmRepoDetail }
     'scm.op': { input: { path: string; op: GitOp; ref?: string; refs?: string[]; name?: string }; output: ScmRepoDetail }

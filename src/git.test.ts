@@ -8,6 +8,7 @@ import {
   checkoutRef,
   commitRepo,
   COMMIT_PAGE,
+  fetchRepo,
   findRepos,
   scanRepos,
   isInside,
@@ -997,6 +998,52 @@ test('pulls, pushes, fast-forwards and force-pushes through a remote', () => {
     rmSync(root, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('fetches, deletes and switches to remote branches across remotes', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-remotes-'))
+  const origin = mkdtempSync(join(tmpdir(), 'scm-remotes-origin-'))
+  const fork = mkdtempSync(join(tmpdir(), 'scm-remotes-fork-'))
+  const remoteRefs = () => readRepo(root).remotes.map((ref) => ref.name).sort()
+  const tip = (ref: string) => spawnSync('git', ['log', '-1', '--format=%s', ref], { cwd: root, encoding: 'utf8' }).stdout.trim()
+  try {
+    initRepo(root)
+    git(origin, ['init', '--bare', '-b', 'main'])
+    git(fork, ['init', '--bare', '-b', 'main'])
+    git(root, ['remote', 'add', 'origin', origin])
+    git(root, ['remote', 'add', 'my/fork', fork])
+    git(root, ['push', '-u', 'origin', 'main'])
+    git(root, ['push', 'origin', 'main:a', 'main:b', 'main:c'])
+    git(root, ['push', 'my/fork', 'main:feature/x'])
+
+    git(root, ['--git-dir', fork, 'branch', 'later', 'feature/x'])
+    fetchRepo(root, 'my/fork/feature/x')
+    assert.equal(remoteRefs().includes('my/fork/later'), true)
+    assert.throws(() => fetchRepo(root, 'nope/main'), /Unknown remote/)
+    assert.throws(() => runOp(root, 'deleteRemoteBranch', '-x/main'), /Invalid ref/)
+
+    runOp(root, 'deleteRemoteBranch', 'my/fork/feature/x')
+    runOps(root, 'deleteRemoteBranch', ['origin/a', 'origin/b'])
+    assert.deepEqual(remoteRefs(), ['my/fork/later', 'origin/c', 'origin/main'])
+
+    git(root, ['branch', 'c', 'origin/c'])
+    git(root, ['commit', '--allow-empty', '-m', 'ahead'])
+    git(root, ['push', 'origin', 'main:c'])
+    git(root, ['fetch', 'origin'])
+    checkoutRef(root, 'origin/c', 'remote')
+    assert.equal(tip('HEAD'), 'ahead')
+    git(root, ['commit', '--allow-empty', '-m', 'local only'])
+    git(root, ['switch', 'main'])
+    git(root, ['commit', '--allow-empty', '-m', 'remote only'])
+    git(root, ['push', 'origin', '+main:c'])
+    git(root, ['fetch', 'origin'])
+    checkoutRef(root, 'origin/c', 'remote')
+    assert.equal(tip('HEAD'), 'local only')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(origin, { recursive: true, force: true })
+    rmSync(fork, { recursive: true, force: true })
   }
 })
 

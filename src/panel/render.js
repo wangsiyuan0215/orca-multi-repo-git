@@ -492,6 +492,11 @@ function repoHead(repo, open, kind) {
     const stashBtn = iconBtn(chrome('download'), t('Stash All Changes…'), () => askStash(repo, stashBtn))
     stashBtn.disabled = !repo.dirty || Boolean(repo.error || state.repoErrors[repo.path] || commitBlocked(repo))
     actions.append(syncBtn, stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refreshRepo(repo.path), true), moreBtn(repo))
+  } else if (state.ui.tab === 'remote') {
+    // Remote refs only change by fetching; pushing and pulling act on the local branch, not on this list.
+    const fetchBtn = iconBtn(chrome('cloud-download'), t('Fetch {0}', repo.name), () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000))
+    fetchBtn.classList.add('net')
+    actions.append(fetchBtn)
   } else {
     const behind = repo.behind > 0
     if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {

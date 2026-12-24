@@ -100,6 +100,12 @@ const ZH = {
   Close: '关闭',
   'Delete Branches…': '删除分支…',
   'Delete Tags…': '删除标签…',
+  'Delete Remote Branch…': '删除远程分支…',
+  'Delete Remote Branches…': '删除远程分支…',
+  'Delete {0} from the remote? Everyone using it loses the branch. This cannot be undone.': '从远端删除 {0}？所有使用者都会失去该分支，此操作无法撤销。',
+  'Delete {0} branches from the remote? Everyone using them loses the branches. This cannot be undone.':
+    '从远端删除 {0} 个分支？所有使用者都会失去这些分支，此操作无法撤销。',
+  'Unknown remote.': '未知的远程仓库。',
   'Drop Stashes…': '删除储藏…',
   'Upstream {0} was deleted on the remote': '上游 {0} 已在远端删除',
   'This operation cannot run on several refs.': '此操作不能批量执行。',

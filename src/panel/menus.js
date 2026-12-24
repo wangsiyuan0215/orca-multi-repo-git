@@ -159,9 +159,13 @@ function refMenu(repo, item) {
     local && { label: t('Rename Branch…'), action: askOp(repo, 'renameBranch', t('Branch name'), ref, { ref }) },
     local && other && { label: t('Delete Branch'), action: () => deleteBranches(repo, [ref]) },
     item.kind === 'tag' && { label: t('Delete Tag'), action: gitOp(repo, 'deleteTag', { ref }, t('Delete tag {0}? This cannot be undone.', ref)) },
+    item.kind === 'remote' && {
+      label: t('Delete Remote Branch…'),
+      action: gitOp(repo, 'deleteRemoteBranch', { ref }, t('Delete {0} from the remote? Everyone using it loses the branch. This cannot be undone.', ref))
+    },
     '-',
     { label: t('Create Branch…'), action: askOp(repo, 'createBranch', t('New branch name'), '', { ref }) },
-    item.kind !== 'tag' && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
+    local && { label: t('Create Tag…'), action: askOp(repo, 'createTag', t('Tag name'), '', { ref }) },
     item.kind !== 'tag' && '-',
     item.kind !== 'tag' && { label: t('View Actions'), action: () => viewActions(repo, item) },
     '-',
@@ -185,7 +189,10 @@ function batchMenu(repo, items) {
   const copy = { label: t('Copy'), action: () => copyText(refs.join('\n')) }
   if (kind === 'stash') return [{ label: t('Drop Stashes…'), action: batch('stashDrop', items, t('Drop {0} stashes? This cannot be undone.', items.length)) }]
   if (kind === 'tag') return [{ label: t('Delete Tags…'), action: batch('deleteTag', items, t('Delete {0} tags? This cannot be undone.', items.length)) }, '-', copy]
-  if (kind === 'remote') return [fetch, '-', copy]
+  if (kind === 'remote') {
+    const warning = t('Delete {0} branches from the remote? Everyone using them loses the branches. This cannot be undone.', items.length)
+    return [fetch, '-', { label: t('Delete Remote Branches…'), action: batch('deleteRemoteBranch', items, warning) }, '-', copy]
+  }
   return [
     { label: t('Pull'), disabled: !pullable.length, action: batch('pullBranch', pullable) },
     fetch,

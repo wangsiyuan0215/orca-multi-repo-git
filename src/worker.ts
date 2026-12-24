@@ -140,7 +140,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return { stopped: stopCommitMessage(path) }
   })
   orca.panels.handle('scm.pull', async (input) => mutate(orca, repoPath(input), () => pullRepo(repoPath(input))))
-  orca.panels.handle('scm.fetch', async (input) => mutate(orca, repoPath(input), () => fetchRepo(repoPath(input))))
+  orca.panels.handle('scm.fetch', async (input) => mutate(orca, repoPath(input), () => fetchRepo(repoPath(input), field(input, 'ref'))))
   orca.panels.handle('scm.push', async (input) =>
     mutate(orca, repoPath(input), () => pushRepo(repoPath(input), field(input, 'branch')))
   )

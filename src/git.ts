@@ -391,8 +391,9 @@ export function pullRepo(repo: string): void {
   git(repo, ['pull', '--ff-only'], PULL_TIMEOUT_MS)
 }
 
-export function fetchRepo(repo: string): void {
-  git(repo, ['fetch', '--prune'], PULL_TIMEOUT_MS)
+/** Fetches the default remote, or only the remote of `ref` (a remote-tracking ref like `upstream/main`). */
+export function fetchRepo(repo: string, ref?: string): void {
+  git(repo, ['fetch', '--prune', ...(ref ? [splitRemoteRef(repo, ref)[0]] : [])], PULL_TIMEOUT_MS)
 }
 
 export function pushRepo(repo: string, branch?: string): void {
@@ -463,6 +464,7 @@ export const GIT_OPS: readonly GitOp[] = [
   'createBranch',
   'createTag',
   'deleteTag',
+  'deleteRemoteBranch',
   'stash',
   'stashApply',
   'stashPop',
@@ -521,6 +523,11 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
   if (op === 'deleteBranch') return void git(repo, ['branch', '-d', ref])
   if (op === 'forceDeleteBranch') return void git(repo, ['branch', '-D', ref])
   if (op === 'deleteTag') return void git(repo, ['tag', '-d', ref])
+  if (op === 'deleteRemoteBranch') {
+    const [remote, branch] = splitRemoteRef(repo, ref)
+    git(repo, ['push', remote, '--delete', branch], PULL_TIMEOUT_MS)
+    return
+  }
   safeRef(name)
   if (op === 'setUpstream') git(repo, ['branch', `--set-upstream-to=${name}`, ref])
   else if (op === 'renameBranch') git(repo, ['branch', '-m', ref, name])
@@ -528,7 +535,7 @@ export function runOp(repo: string, op: GitOp, ref = '', name = ''): void {
   else git(repo, ['tag', name, ref])
 }
 
-export const BATCH_OPS: readonly GitOp[] = ['pullBranch', 'deleteBranch', 'forceDeleteBranch', 'deleteTag', 'stashDrop']
+export const BATCH_OPS: readonly GitOp[] = ['pullBranch', 'deleteBranch', 'forceDeleteBranch', 'deleteTag', 'deleteRemoteBranch', 'stashDrop']
 
 export function runOps(repo: string, op: GitOp, refs: string[]): void {
   if (!BATCH_OPS.includes(op)) throw new GitError('This operation cannot run on several refs.')
@@ -569,8 +576,10 @@ export function checkoutRef(repo: string, ref: string, kind: 'local' | 'remote' 
   }
   if (kind === 'remote') {
     const local = ref.includes('/') ? ref.slice(ref.indexOf('/') + 1) : ref
-    if (hasLocalBranch(repo, local)) git(repo, ['switch', local])
-    else git(repo, ['switch', '--track', ref])
+    if (!hasLocalBranch(repo, local)) return void git(repo, ['switch', '--track', ref])
+    git(repo, ['switch', local])
+    // Catch the local branch up with the clicked remote branch; a diverged branch stays as it is.
+    gitOk(repo, ['merge', '--ff-only', ref])
     return
   }
   git(repo, ['switch', ref])
@@ -833,6 +842,17 @@ function parseStashes(raw: string): ScmStash[] {
 
 function hasLocalBranch(repo: string, name: string): boolean {
   return gitOk(repo, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`])
+}
+
+/** `upstream/feature/x` → `['upstream', 'feature/x']`, matched against the configured remotes (names may contain `/`). */
+function splitRemoteRef(repo: string, ref: string): [string, string] {
+  safeRef(ref)
+  const remote = gitAllowDiff(repo, ['remote'])
+    .split('\n')
+    .filter((name) => name && ref.startsWith(name + '/'))
+    .sort((a, b) => b.length - a.length)[0]
+  if (!remote) throw new GitError('Unknown remote.')
+  return [remote, ref.slice(remote.length + 1)]
 }
 
 function remoteName(repo: string): string {
