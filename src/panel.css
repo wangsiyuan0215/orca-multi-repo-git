@@ -901,6 +901,8 @@ button.sync-count:hover {
 }
 .picker-list {
   min-height: 0;
+  margin-right: -6px;
+  padding-right: 12px;
   overflow: auto;
 }
 .picker-item {
