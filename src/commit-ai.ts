@@ -88,9 +88,9 @@ function terminate(child: ChildProcess): void {
   if (process.platform === 'win32') {
     // Agents run under cmd.exe on Windows; only a tree kill reaches the agent itself.
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' }).on('error', () => {})
-    return
+  } else {
+    child.kill('SIGTERM')
   }
-  child.kill('SIGTERM')
   const timer = setTimeout(() => {
     if (child.exitCode === null) child.kill('SIGKILL')
   }, 2000)

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -217,15 +217,15 @@ test('refuses a copy request with no text', async () => {
 })
 
 test('copies text onto the clipboard', async () => {
-  if (process.platform !== 'darwin') return
-  const previous = spawnSync('pbpaste', { encoding: 'utf8' }).stdout
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return
+  const previous = process.platform === 'darwin' ? spawnSync('pbpaste', { encoding: 'utf8' }).stdout : undefined
   const worker = await mountWorker(main, { host: mockHost({ results: {} }) })
   try {
     const marker = 'orca-scm-copy-' + Date.now()
     assert.deepEqual(await worker.request('scm.copy', { text: marker }), { copied: true })
-    assert.equal(spawnSync('pbpaste', { encoding: 'utf8' }).stdout, marker)
+    if (process.platform === 'darwin') assert.equal(spawnSync('pbpaste', { encoding: 'utf8' }).stdout, marker)
   } finally {
-    spawnSync('pbcopy', [], { input: previous })
+    if (process.platform === 'darwin') spawnSync('pbcopy', [], { input: previous })
     await worker.deactivate()
   }
 })
@@ -791,8 +791,24 @@ test('reveals a changed file with each platform file manager and copies its patc
     writeFileSync(join(root, 'src', 'a.txt'), 'a\n')
     assert.match((await worker.request('scm.patch', { path: root, file: 'src/a.txt', group: 'untracked' })).patch, /\+a/)
     await assert.rejects(worker.request('scm.reveal', { path: root, file: '../x' }), /outside the repository/)
-    // nodeBin's .cmd stubs are not found by spawnSync on Windows; macOS and Linux cover every branch.
-    if (platform.value === 'win32') return
+    if (platform.value === 'win32') {
+      // Windows cannot run nodeBin's .cmd stubs via spawnSync; copies of a real exe cover the spawn path.
+      const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe')
+      for (const name of ['open.exe', 'xdg-open.exe']) copyFileSync(exe, join(tools, name))
+      process.env.PATH = tools
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+        assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), { revealed: true })
+        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+        assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), { revealed: true })
+        assert.deepEqual(await worker.request('scm.reveal', { path: root, file: 'gone/b.txt' }), { revealed: true })
+        rmSync(join(tools, 'xdg-open.exe'))
+        await assert.rejects(worker.request('scm.reveal', { path: root, file: 'src/a.txt' }), /Could not reveal/)
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+      }
+      return
+    }
     const out = join(tools, 'args.json')
     for (const name of ['open', 'explorer', 'xdg-open']) {
       nodeBin(tools, name, `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify([${JSON.stringify(name)}, ...process.argv.slice(2)]))`)

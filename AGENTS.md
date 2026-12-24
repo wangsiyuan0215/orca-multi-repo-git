@@ -12,7 +12,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
-- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin test` on Ubuntu and Windows against the latest Orca release; macOS is tested locally before each release, together with the 100% coverage gate of `git.ts`, `commit-ai.ts`, `worker.ts`, `github.ts`.
+- **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin validate`, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; the local macOS pre-push hook runs the same gate before every push and release.
 
 ## Business problem
 
@@ -54,7 +54,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
 | `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
-| `.github/workflows/test.yml` | CI: validate + test on Ubuntu and Windows against the latest Orca release; uploads their coverage (30 days) for the release gate |
+| `.github/workflows/test.yml` | CI: validate + test with the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; each OS job enforces the gate itself |
 | `.github/scripts/coverage.mjs` | Coverage gate: merges `NODE_V8_COVERAGE` dirs, fails below 100% and lists every line/column not run |
 | `docs/images/`       | README / listing screenshots, made from a fake demo workspace only                                 |
 | `.orca/`             | Generated typings (`orca plugin types`), local screenshots, `demo-child` nested repo for manual testing — git-ignored |
@@ -109,7 +109,7 @@ Panel script has no type check: after editing `src/panel.js`, at least syntax-ch
 node --check src/panel.js
 ```
 
-Coverage of the gated files must stay at 100%. No single OS runs everything (`taskkill`/`cmd.exe` only on Windows, `pbcopy`/`defaults` only on macOS), so the gate merges a local macOS run with CI's Ubuntu and Windows coverage (Publish, step 6). A quick local look, where Windows-only lines show as not run:
+Coverage of the gated files must stay at 100%. Every CI matrix job (Ubuntu and Windows) enforces the gate on its own coverage, and the local macOS pre-push hook enforces it before every push. A quick local look:
 
 ```bash
 rm -rf /tmp/mrg-cov && NODE_V8_COVERAGE=/tmp/mrg-cov $O plugin test . && node .github/scripts/coverage.mjs /tmp/mrg-cov
@@ -153,7 +153,7 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 **Release flow (required before every publish — pushing to GitHub alone is not a release; when the user says 发版, run this flow end-to-end):**
 
 1. **Release commit:** bump `orca-plugin.json` `version` and add the user-facing CHANGELOG section `## X.Y.Z — <date>` in the same commit on `main`, then push (`git push origin main`). The push triggers `.github/workflows/test.yml` on Ubuntu + Windows; wait for that exact commit's run to finish with `success`.
-2. **Local macOS gate:** run the local tests + merged 100% coverage gate on the same commit and clean working tree (see the platform gates below). Do not tag or publish while any platform is pending or failed.
+2. **Local macOS gate:** run the local tests + 100% coverage gate on the same commit and clean working tree (see the platform gates below). Do not tag or publish while any platform is pending or failed.
 3. **Confirm with the user:** show the proposed CHANGELOG section and wait for explicit approval; local `dev reload` / `dev load` is not a publish.
 4. **Automated publish:** after approval, run `.github/workflows/publish.yml` with `workflow_dispatch` and input `version=X.Y.Z` (e.g. `gh workflow run publish.yml -f version=X.Y.Z`). It verifies the run is from `main`, `orca-plugin.json` `version` = input = the `CHANGELOG.md` section `## X.Y.Z — <date>` (extracted as GitHub Release notes; missing section/user-facing groups fail), the `vX.Y.Z` tag does not exist, a successful `test.yml` run exists for the exact `HEAD` SHA, and the `orca-plugin` topic is set; then it creates and pushes the annotated tag `vX.Y.Z` and creates the GitHub Release.
 5. **Orca publish:** the Orca community catalog (`stablyai/orca-community-plugins`) is generated from the `orca-plugin` topic + pushed tag and picks up the new tag by itself — never open a PR there. (`docs/reference/plugin-authoring.md#5-publish-to-a-catalog` with `orca plugin release-entry .` is only for pinned own/custom catalogs.)
@@ -166,14 +166,13 @@ Public repo `wangsiyuan0215/orca-multi-repo-git`, branch `main`, topic `orca-plu
 3. **Tooling-only changes get no version bump and no release.**
 4. If the pitch changes, update `orca-plugin.json` `description` and `README.md` together.
 5. Bump `orca-plugin.json` `version` and write the CHANGELOG section in the same release commit.
-6. **Tag only a tested commit.** CI tests Ubuntu and Windows; macOS and the 100% coverage gate run locally on this Mac. On the release commit, with a clean working tree:
+6. **Tag only a tested commit.** CI tests Ubuntu and Windows and enforces 100% coverage on each; macOS is enforced locally by the pre-push hook. On the release commit, with a clean working tree:
    1. The `test` run for this exact commit succeeded: `gh run list --workflow test.yml --commit "$(git rev-parse HEAD)"` shows `success`.
-   2. macOS tests plus the merged coverage gate pass:
+   2. macOS tests plus the 100% coverage gate pass:
 
       ```bash
       rm -rf /tmp/mrg-release && NODE_V8_COVERAGE=/tmp/mrg-release/macos $O plugin test . &&
-        gh run download "$(gh run list --workflow test.yml --commit "$(git rev-parse HEAD)" --status success --limit 1 --json databaseId --jq '.[0].databaseId')" --pattern 'coverage-*' --dir /tmp/mrg-release &&
-        node .github/scripts/coverage.mjs /tmp/mrg-release
+        node .github/scripts/coverage.mjs /tmp/mrg-release/macos
       ```
 
    If either fails or the run is still going, do not tag or create the GitHub Release.

@@ -449,10 +449,9 @@ function statusLocale(): string {
     const locale = lang.startsWith('plugin:') ? lang.slice(lang.lastIndexOf('/') + 1) : lang
     return locale.replaceAll('_', '-')
   }
-  if (process.platform === 'darwin') {
-    const apple = spawnSync('defaults', ['read', '-g', 'AppleLocale'], { encoding: 'utf8' }).stdout?.trim()
-    if (apple) return apple.replaceAll('_', '-')
-  }
+  const apple = process.platform === 'darwin' ? (spawnSync('defaults', ['read', '-g', 'AppleLocale'], { encoding: 'utf8' }).stdout?.trim() || '') : ''
+  const appleLocale = apple.replaceAll('_', '-')
+  if (appleLocale) return appleLocale
   return (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en').replaceAll('_', '-')
 }
 

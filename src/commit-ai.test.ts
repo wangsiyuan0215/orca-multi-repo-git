@@ -230,6 +230,36 @@ try { process.kill(pid, 'SIGKILL') } catch {}`
   }
 })
 
+test('stops an agent with SIGTERM on Windows', async () => {
+  if (process.platform !== 'win32') return
+  const dir = mkdtempSync(join(tmpdir(), 'mrg-ai-posix-stop-'))
+  const repo = stagedRepo()
+  const ready = join(dir, 'ready')
+  const stubborn = nodeBin(dir, 'stubborn-posix', `require('fs').writeFileSync(${JSON.stringify(ready)}, ''); setTimeout(() => process.exit(0), 1000)`)
+  useSettings(dir, { commitMessageAi: { agentId: 'custom', customAgentCommand: `"${stubborn}"` } })
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    const pending = generateCommitMessage(repo)
+    const deadline = Date.now() + 20_000
+    while (!existsSync(ready)) {
+      assert.equal(Date.now() < deadline, true, 'the stub agent never started')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+    try {
+      assert.equal(stopCommitMessage(repo), true)
+      await assert.rejects(pending, (error) => error instanceof Error && error.message === STOPPED)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2100))
+  } finally {
+    resetSettings()
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 test('times out an agent that never answers', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mrg-ai-timeout-'))
   const repo = stagedRepo()
