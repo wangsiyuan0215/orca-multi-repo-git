@@ -184,7 +184,6 @@ const ZH = {
   'Finish the current git operation before syncing.': '请先完成当前的 Git 操作再同步。',
   'Cannot sync a detached HEAD.': '无法在分离的 HEAD 上同步。',
   'Could not open the diff.': '无法打开差异。',
-  'Refresh GitHub Actions': '刷新 GitHub Actions',
   'GitHub CLI (gh) is not installed.': '未安装 GitHub CLI（gh）。',
   'Run gh auth login to sign in to GitHub.': '请运行 gh auth login 登录 GitHub。',
   'No GitHub repositories in this workspace.': '此工作区中没有 GitHub 仓库。',
@@ -200,7 +199,6 @@ const ZH = {
   'Cancel Run': '取消运行',
   'Cancel {0}? Jobs still running will stop.': '取消 {0}？仍在运行的 job 会被停止。',
   'Open on GitHub': '在 GitHub 打开',
-  'Open Actions on GitHub': '在 GitHub 打开 Actions',
   'Copy Link': '复制链接',
   'View Actions': '查看 Actions',
   'Show the checked-out branch': '显示当前签出的分支',
@@ -958,7 +956,7 @@ function pane(key, title, snapshot, body) {
         iconBtn(chrome(expanded ? 'chevrons-down-up' : 'chevrons-up-down'), t(expanded ? 'Collapse All' : 'Expand All'), () =>
           setActionsExpanded(snapshot, !expanded)
         ),
-        spinBtn(t('Refresh GitHub Actions'), () => loadActions(true))
+        spinBtn(t('Refresh'), () => loadActions(true))
       )
     }
   } else {
@@ -1596,7 +1594,7 @@ function actionsRepo(repo, item) {
   const githubActions = () => openUrl('https://github.com/' + item.slug + '/actions')
   head.addEventListener('contextmenu', (event) =>
     openContextMenu(event, head, [
-      { label: t('Open Actions on GitHub'), action: githubActions },
+      { label: t('Open on GitHub'), action: githubActions },
       { label: t('Refresh'), action: () => loadActions(true) }
     ])
   )
@@ -1626,7 +1624,7 @@ function actionsRepo(repo, item) {
       })
     )
   }
-  actions.append(iconBtn(chrome('external-link'), t('Open Actions on GitHub'), githubActions))
+  actions.append(iconBtn(chrome('external-link'), t('Open on GitHub'), githubActions))
   head.append(actions)
   wrap.append(head)
   if (!open) return wrap
