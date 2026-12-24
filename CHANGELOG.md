@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.9.0 — 2026-12-24
+
+### Features
+
+- Remote branches in Repositories can now be deleted from their right-click menu, one at a time or several selected together (asks first).
+- The checked-out branch in Repositories now shows a permanent marker at the right end of its row.
+
+### Bug Fixes
+
+- Fetching, expanding, staging and other actions in the Changes, Repositories and GitHub Actions panes no longer make the panel flicker; rows that did not change stay in place while the data refreshes.
+
+### Improvements
+
+- Fetch on a remote branch now fetches only that branch's remote.
+- Switching to a remote branch whose local branch already exists now also fast-forwards that local branch to it; a branch that has diverged is left as it is.
+- On the Remote tab, the repository header shows only Fetch, and remote branches no longer offer Create Tag….
+- Row buttons in Repositories no longer sit under the scrollbar.
+
 ## 1.8.1 — 2026-12-24
 
 ### Bug Fixes
