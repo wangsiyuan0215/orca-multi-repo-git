@@ -51,6 +51,7 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `src/exec.ts`        | Child processes: git runner (`gitBin`/`git`/`gitAsync`/`gitOk`, concurrency cap), `GitError`, `findBinary`, `commandLine` (Windows `.cmd`) |
 | `src/scan.ts`        | Repo discovery: `scanRepos` / `findRepos`, bounded in depth and count                              |
 | `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
+| `src/icon-data.ts`   | Lookup tables only: file name / extension → Lucide icon, Lucide SVG bodies (`LUCIDE`); new chrome icons go here |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
 | `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
 | `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and the `src/panel/*.js` scripts in order          |
@@ -230,7 +231,7 @@ Every feature must account for platform differences at both the **host** level a
 | Repo discovery / cache                 | `scanRepos()` (`scan.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`workspace.ts`) |
 | Strings / language                     | `ZH` dictionary + `t()` in `src/panel/i18n.js`                         |
 | Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
-| File icons                             | `src/icons.ts`                                                         |
+| File icons                             | `src/icons.ts`; tables in `src/icon-data.ts`                           |
 | AI commit message                      | `src/commit-ai.ts`                                                     |
 | GitHub Actions pane                    | `src/github.ts`; `src/panel/actions.js` (`renderActions()`, `runBlock()`, `runMenu()`), `loadActions()` in `data.js`; "View Actions" in `refMenu()` |
 
