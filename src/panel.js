@@ -24,6 +24,12 @@ const ZH = {
   'No branches yet': '还没有分支',
   'No commits': '没有提交',
   'Load more': '加载更多',
+  Incoming: '待拉取',
+  Outgoing: '待推送',
+  '{0} commits to pull from {1}': '{0} 个提交待从 {1} 拉取',
+  '{0} commits to push to {1}': '{0} 个提交待推送到 {1}',
+  Collapse: '折叠',
+  Expand: '展开',
   'No files': '没有文件',
   'List view': '以列表形式查看',
   'Tree view': '以树形式查看',
@@ -509,9 +515,9 @@ async function toggle(kind, path) {
   await saveUi()
   if (kind !== 'g' && kind !== 'a' && state.ui.open[key]) {
     try {
-      if (kind === 'r') await loadCommits(path)
+      if (kind === 'r') await repoPaneLoading(() => loadCommits(path))
       else if (kind === 'k') {
-        if (!state.files[path]) await loadCommitFiles(path)
+        if (!state.files[path]) await repoPaneLoading(() => loadCommitFiles(path))
       } else await loadRepo(path)
       state.error = ''
     } catch (error) {
@@ -536,6 +542,16 @@ function refreshAll() {
 }
 
 let repoLoads = 0
+let repoPaneLoads = 0
+
+async function repoPaneLoading(work) {
+  document.body.classList.toggle('repo-loading', ++repoPaneLoads > 0)
+  try {
+    return await work()
+  } finally {
+    document.body.classList.toggle('repo-loading', --repoPaneLoads > 0)
+  }
+}
 
 async function refreshRepo(path) {
   const token = refreshSeq
@@ -558,17 +574,20 @@ async function refreshRepo(path) {
 
 async function loadCommits(key, more, token = refreshSeq) {
   const [path, rest] = splitKey(key)
-  const ref = rest.includes('|') ? rest.slice(rest.indexOf('|') + 1) : rest
+  const cut = rest.indexOf('|')
+  const ref = cut >= 0 ? rest.slice(cut + 1) : rest
+  const kind = rest.slice(0, cut)
+  const input = kind === 'incoming' || kind === 'outgoing' ? { path, ref, range: kind } : { path, ref }
   const loaded = state.commits[key]
   if (more) {
-    const page = await orca.plugin.request('scm.commits', { path, ref, skip: loaded.commits.length })
+    const page = await orca.plugin.request('scm.commits', { ...input, skip: loaded.commits.length })
     if (token !== refreshSeq) return
     state.commits[key] = { commits: [...loaded.commits, ...page.commits], more: page.more }
     return
   }
   const refsToken = state.snapshot?.repos.find((repo) => repo.path === path)?.refsToken
   if (loaded && refsToken && state.commitRefs[key] === refsToken) return
-  const first = await orca.plugin.request('scm.commits', { path, ref })
+  const first = await orca.plugin.request('scm.commits', input)
   if (token !== refreshSeq) return
   if (refsToken) state.commitRefs[key] = refsToken
   if (loaded && loaded.commits[0]?.hash === first.commits[0]?.hash) return
@@ -973,9 +992,15 @@ function pane(key, title, snapshot, body) {
         actions.append(tab)
       }
     }
-    actions.append(spinBtn(t('Refresh repositories'), refreshAll, true))
+    actions.append(spinBtn(t('Refresh repositories'), () => repoPaneLoading(refreshAll), true))
   }
   head.append(actions)
+  if (key === 'branches') {
+    const progress = document.createElement('div')
+    progress.className = 'pane-progress'
+    progress.setAttribute('aria-hidden', 'true')
+    wrap.append(progress)
+  }
   wrap.append(head)
   if (state.ui[key]) {
     const bodyEl = document.createElement('div')
@@ -1799,13 +1824,95 @@ function refBlock(repo, detail, item) {
   const body = document.createElement('div')
   body.className = 'ref-body'
   enter(body, 'r:' + key)
+  const tracked = item.kind === 'local' && item.upstream && !item.gone
+  if (tracked && item.behind) body.append(rangeBlock(repo, item, 'incoming'))
+  if (tracked && item.ahead) body.append(rangeBlock(repo, item, 'outgoing'))
+  if (tracked && (item.behind || item.ahead)) {
+    const sep = document.createElement('div')
+    sep.className = 'range-sep'
+    body.append(sep)
+  }
   const page = state.commits[key]
-  if (!page) body.append(empty(t('Loading commits…')))
+  if (!page) body.append(loadingLine(t('Loading commits…')))
   else if (!page.commits.length) body.append(empty(t('No commits')))
   else for (const commit of page.commits) body.append(commitBlock(repo, item, commit))
   if (page?.more) body.append(loadMoreBtn(key))
   wrap.append(body)
   return wrap
+}
+
+function rangeBlock(repo, item, range) {
+  const group = { kind: range, name: item.name }
+  const key = refKey(repo, group)
+  const open = isOpen('r', key)
+  const incoming = range === 'incoming'
+  const remote = item.upstream.split('/')[0]
+  const wrap = document.createElement('div')
+  wrap.className = 'range-block'
+  const row = document.createElement('div')
+  row.className = 'commit range ' + range
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2)'
+  selectable(row, 'r:' + key)
+  row.addEventListener('contextmenu', (event) => openContextMenu(event, row, rangeMenu(repo, item, key)))
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  toggleBtn.append(twist(open, 'r:' + key), iconSpan('commit-icon range-icon', chrome(incoming ? 'cloud-download' : 'cloud-upload')))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = t(incoming ? 'Incoming' : 'Outgoing')
+  const dir = document.createElement('span')
+  dir.className = 'dir'
+  dir.textContent = incoming ? t('{0} commits to pull from {1}', item.behind, remote) : t('{0} commits to push to {1}', item.ahead, remote)
+  toggleBtn.append(name, dir)
+  toggleBtn.addEventListener('click', () => toggle('r', key))
+  row.append(toggleBtn, rangeActions(repo, item, range))
+  wrap.append(row)
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'range-body'
+  enter(body, 'r:' + key)
+  const page = state.commits[key]
+  if (!page) body.append(loadingLine(t('Loading commits…')))
+  else for (const commit of page.commits) body.append(commitBlock(repo, group, commit, 3))
+  if (page?.more) body.append(loadMoreBtn(key))
+  wrap.append(body)
+  return wrap
+}
+
+function rangeActions(repo, item, range) {
+  const path = repo.path
+  const actions = document.createElement('div')
+  actions.className = 'row-actions'
+  const add = (icon, label, handler) => {
+    const button = iconBtn(chrome(icon), label, handler)
+    button.classList.add('net')
+    actions.append(button)
+  }
+  if (range === 'incoming') {
+    add('cloud-download', t('Fetch {0}', item.name), () => run(path, 'scm.fetch', { path }, 120000))
+    if (item.current) add('arrow-down-to-line', t('Pull {0}', item.name), () => run(path, 'scm.pull', { path }, 120000))
+    else if (fastForwardable(item)) add('arrow-down-to-line', t('Pull {0}', item.name), gitOp(repo, 'pullBranch', { ref: item.name }))
+  } else {
+    add('arrow-up', t('Push {0}', item.name), () => run(path, 'scm.push', { path, branch: item.name }, 120000))
+    if (item.current) {
+      add('chevrons-up', t('Push (force)'), gitOp(repo, 'forcePush', {}, t('Force push {0}? Remote commits missing locally will be lost.', item.name)))
+    }
+  }
+  return actions
+}
+
+function rangeMenu(repo, item, key) {
+  const open = isOpen('r', key)
+  return [
+    { label: t('Change Upstream…'), action: askOp(repo, 'setUpstream', t('Upstream branch'), item.upstream, { ref: item.name }) },
+    '-',
+    { label: t('Collapse'), disabled: !open, action: () => toggle('r', key) },
+    { label: t('Expand'), disabled: open, action: () => toggle('r', key) },
+    '-',
+    { label: t('Refresh'), action: () => refresh(true) }
+  ]
 }
 
 function loadMoreBtn(key) {
@@ -1816,7 +1923,7 @@ function loadMoreBtn(key) {
   button.addEventListener('click', async () => {
     button.disabled = true
     try {
-      await loadCommits(key, true)
+      await repoPaneLoading(() => loadCommits(key, true))
       state.error = ''
     } catch (error) {
       state.error = error.message || String(error)
@@ -1999,13 +2106,13 @@ function canPull(item) {
   return item.kind === 'local' && Boolean(item.upstream) && !item.gone && (item.current || !item.ahead)
 }
 
-function commitBlock(repo, item, commit) {
+function commitBlock(repo, item, commit, depth = 2) {
   const wrap = document.createElement('div')
   const key = refKey(repo, item) + '|' + commit.hash
   const open = isOpen('k', key)
   const row = document.createElement('div')
   row.className = 'commit'
-  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2)'
+  row.style.paddingLeft = `calc(var(--indent) + var(--step) * ${depth})`
   selectable(row, 'k:' + key)
   bindCard(row, repo, commit)
   row.addEventListener('contextmenu', (event) => openContextMenu(event, row, commitMenu(repo, commit)))
@@ -2037,9 +2144,9 @@ function commitBlock(repo, item, commit) {
   body.className = 'commit-body'
   enter(body, 'k:' + key)
   const files = state.files[key]
-  if (!files) body.append(empty(t('Loading files…')))
+  if (!files) body.append(loadingLine(t('Loading files…')))
   else if (!files.length) body.append(empty(t('No files')))
-  else body.append(fileList(repo, files, 3, false, true))
+  else body.append(fileList(repo, files, depth + 1, false, true))
   wrap.append(body)
   return wrap
 }
@@ -3003,6 +3110,14 @@ function badge(value) {
   span.className = 'badge'
   span.textContent = String(value)
   return span
+}
+
+function loadingLine(label) {
+  const line = document.createElement('div')
+  line.className = 'loading-line'
+  line.setAttribute('role', 'progressbar')
+  line.setAttribute('aria-label', label)
+  return line
 }
 
 function empty(value) {

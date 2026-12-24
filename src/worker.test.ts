@@ -542,6 +542,7 @@ test('rejects malformed requests', async () => {
         ['scm.op', { op: 'deleteBranch', refs: [] }, /Invalid ref list/],
         ['scm.op', { op: 'nope', ref: 'main' }, /Unknown git operation/],
         ['scm.commits', { ref: 'main', skip: -1 }, /Invalid commit offset/],
+        ['scm.commits', { ref: 'main', range: 'sideways' }, /Invalid commit range/],
         ['scm.commitInfo', {}, /Missing commit/]
       ]
       for (const [name, input, error] of cases) {

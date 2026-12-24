@@ -356,6 +356,15 @@ test('aborts and continues every in-progress operation, applies stashes and sets
     git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
     runOp(root, 'setUpstream', 'main', 'origin/main')
     assert.equal(readRepo(root).branches.find((branch) => branch.name === 'main')?.upstream, 'origin/main')
+
+    git(root, ['commit', '--allow-empty', '-q', '-m', 'local only'])
+    git(root, ['commit', '--allow-empty', '-q', '-m', 'remote only'])
+    git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+    git(root, ['reset', '-q', '--hard', 'HEAD~2'])
+    git(root, ['commit', '--allow-empty', '-q', '-m', 'unpushed'])
+    const subjects = (range: 'incoming' | 'outgoing') => readCommits(root, 'main', 0, range).commits.map((commit) => commit.subject)
+    assert.deepEqual(subjects('incoming'), ['remote only', 'local only'])
+    assert.deepEqual(subjects('outgoing'), ['unpushed'])
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(patchFile, { force: true })

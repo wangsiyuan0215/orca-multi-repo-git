@@ -176,7 +176,37 @@ textarea:focus-visible {
   opacity: 0;
   transition: opacity 0.15s;
 }
-#progress::before {
+.loading-line {
+  position: relative;
+  height: 1px;
+  margin: 10px 8px 10px calc(var(--indent) + var(--step) * 2 + 20px);
+  overflow: hidden;
+}
+.range-body > .loading-line,
+.commit-body > .loading-line {
+  margin-left: calc(var(--indent) + var(--step) * 3 + 20px);
+}
+.range-body .commit-body > .loading-line {
+  margin-left: calc(var(--indent) + var(--step) * 4 + 20px);
+}
+.pane-progress {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  height: 1px;
+  margin-bottom: -1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+body.repo-loading .pane-progress {
+  opacity: 1;
+  transition-delay: 0.15s;
+}
+#progress::before,
+.pane-progress::before,
+.loading-line::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
@@ -186,7 +216,8 @@ textarea:focus-visible {
 }
 /* The delay keeps instant git calls from flashing the bar. */
 body.busy #progress,
-body.loading #progress {
+body.loading #progress,
+body.refreshing #progress {
   opacity: 1;
   transition-delay: 0.15s;
 }
@@ -1098,7 +1129,10 @@ button.sync-count:hover {
 .ref:hover .row-actions,
 .ref:focus-within .row-actions,
 .ref.operating .row-actions,
-.ref.selected .row-actions {
+.ref.selected .row-actions,
+.range:hover .row-actions,
+.range:focus-within .row-actions,
+.range.selected .row-actions {
   display: flex;
 }
 .ref.current .name,
@@ -1144,11 +1178,30 @@ button.sync-count:hover {
 .pane.branches .commit-body > .empty {
   padding-left: calc(var(--indent) + var(--step) * 3 + 28px);
 }
+.pane.branches .range-body > .empty,
+.pane.branches .range-body .commit-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) * 4 + 28px);
+}
+.range-body > .load-more {
+  margin-left: calc(var(--indent) + var(--step) * 3 + 4px);
+}
+.range.incoming .range-icon {
+  color: var(--scm-behind);
+}
+.range.outgoing .range-icon {
+  color: var(--scm-ahead);
+}
+.range-sep {
+  width: 16px;
+  margin: 6px 0 6px calc(var(--indent) + var(--step) * 2 + 20px);
+  border-top: 1px solid color-mix(in srgb, var(--orca-foreground) 30%, transparent);
+}
 .pane-tree,
 .repo-body,
 .file-list,
 .folder-body,
 .ref-body,
+.range-body,
 .commit-body {
   position: relative;
 }
@@ -1156,6 +1209,7 @@ button.sync-count:hover {
 .pane.open:hover .group > .file-list::before,
 .pane.open:hover .folder-body::before,
 .pane.open:hover .ref-body::before,
+.pane.open:hover .range-body::before,
 .pane.open:hover .commit-body::before {
   content: '';
   position: absolute;
@@ -1181,8 +1235,12 @@ button.sync-count:hover {
 .ref-body::before {
   left: calc(var(--indent) + var(--step) + 8px);
 }
-.commit-body::before {
+.commit-body::before,
+.range-body::before {
   left: calc(var(--indent) + var(--step) * 2 + 8px);
+}
+.range-body .commit-body::before {
+  left: calc(var(--indent) + var(--step) * 3 + 8px);
 }
 #tip {
   position: fixed;
@@ -1344,6 +1402,7 @@ textarea:focus {
 }
 .file:hover .row-actions,
 .ref:hover .row-actions,
+.range:hover .row-actions,
 .group-head:hover .head-actions,
 .branch-repo:hover .head-actions {
   animation: scm-fade 120ms ease-out;
@@ -1384,7 +1443,9 @@ button.pending.net:not(.spin)::before {
     animation: none !important;
     transition: none !important;
   }
-  #progress::before {
+  #progress::before,
+  .pane-progress::before,
+  .loading-line::before {
     width: 100%;
   }
 }

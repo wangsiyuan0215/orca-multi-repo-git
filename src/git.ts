@@ -4,7 +4,7 @@ import { execFile, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
+import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmCommitRange, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
 const GIT_TIMEOUT_MS = 30_000
 const PULL_TIMEOUT_MS = 110_000
@@ -544,13 +544,14 @@ export function checkoutRef(repo: string, ref: string, kind: 'local' | 'remote' 
 
 export const COMMIT_PAGE = 10
 
-export function readCommits(repo: string, ref: string, skip = 0): ScmCommitPage {
+export function readCommits(repo: string, ref: string, skip = 0, range?: ScmCommitRange): ScmCommitPage {
   safeRef(ref)
-  if (/^stash@\{\d+\}$/.test(ref)) {
+  if (!range && /^stash@\{\d+\}$/.test(ref)) {
     const stash = readStashes(repo).find((item) => item.name === ref)
     return { commits: stash ? [{ hash: stash.name, subject: stash.subject, committedAt: stash.committedAt }] : [], more: false }
   }
-  const raw = gitAllowDiff(repo, ['log', '-n', String(COMMIT_PAGE + 1), '--skip', String(skip), '--format=%H%x09%ct%x09%s', ref])
+  const rev = range === 'incoming' ? `${ref}..${ref}@{upstream}` : range === 'outgoing' ? `${ref}@{upstream}..${ref}` : ref
+  const raw = gitAllowDiff(repo, ['log', '-n', String(COMMIT_PAGE + 1), '--skip', String(skip), '--format=%H%x09%ct%x09%s', rev])
   const commits = parseLog(raw)
   return { commits: commits.slice(0, COMMIT_PAGE), more: commits.length > COMMIT_PAGE }
 }

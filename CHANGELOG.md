@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.8.0 — 2026-12-24
+
+### Features
+
+- Expanding a local branch in Repositories now shows "Incoming" (commits to pull) and "Outgoing" (commits to push) above its history, each only when it has commits, separated from the history by a short line. Expand them to see the commits, with files, hover card and the usual right-click menu.
+- Incoming has Fetch and Pull buttons, Outgoing has Push and, on the checked-out branch, Force Push (`--force-with-lease`, asks first). Right-click either for Change Upstream…, Collapse, Expand and Refresh.
+- The Repositories pane has its own progress line above its title while its refresh, commits or files are loading.
+
+### Improvements
+
+- Loading commits or files in Repositories shows a sliding progress line instead of "Loading…" text.
+- Refreshing all repositories now also shows the progress line at the top of the panel.
+
 ## 1.7.1 — 2026-12-24
 
 ### Bug Fixes

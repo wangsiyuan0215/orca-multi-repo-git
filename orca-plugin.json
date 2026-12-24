@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "multi-repo-git",
   "name": "Multi-Repo Git",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "description": "Source Control for every Git repo, nested repo and submodule in your workspace: changes, commits, branches, stashes and tags in one sidebar panel, GitHub Actions runs per branch, plus a status-bar sync for the parent repo.",
   "author": { "name": "wangsiyuan0215" },
   "repository": "https://github.com/wangsiyuan0215/orca-multi-repo-git",

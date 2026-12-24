@@ -38,7 +38,7 @@ import {
 } from './git'
 import { readActions, readJobs, runAction } from './github'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
-import type { ActionOp, FileGroup, GitOp, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
+import type { ActionOp, FileGroup, GitOp, ScmCommitRange, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
 
 type Workspace = { id: string; path: string }
 
@@ -155,7 +155,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('scm.commits', async (input) => {
     const path = repoPath(input)
     const workspace = await requireLocalWorkspace(orca)
-    return withRepo(workspace, path, () => readCommits(path, refOf(input), skipOf(input)))
+    return withRepo(workspace, path, () => readCommits(path, refOf(input), skipOf(input), rangeOf(input)))
   })
   orca.panels.handle('scm.commitFiles', async (input) => {
     const path = repoPath(input)
@@ -663,6 +663,12 @@ function skipOf(input: unknown): number {
   if (skip === undefined) return 0
   if (typeof skip !== 'number' || !Number.isInteger(skip) || skip < 0) throw fail('invalid_params', 'Invalid commit offset.')
   return skip
+}
+
+function rangeOf(input: unknown): ScmCommitRange | undefined {
+  const range = input && typeof input === 'object' ? (input as { range?: unknown }).range : undefined
+  if (range === undefined || range === 'incoming' || range === 'outgoing') return range
+  throw fail('invalid_params', 'Invalid commit range.')
 }
 
 function hashOf(input: unknown): string {

@@ -24,7 +24,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 - **Status bar sync.** The parent branch stays in the status bar. Hover shows the remote URL and branch; click to fetch, merge a diverged upstream, then push. While it runs the item says Loading… / 加载中….
 - **AI commit messages.** Uses the agent, model and arguments you configured in Orca's Source Control AI settings. Click again to stop.
 - **Repositories pane.** Local branches, remotes, stashes and tags per repo, with ahead/behind counts and upstream tracking.
-- **Commit history.** Paged commit list per branch, files per commit, and a GitLens-style hover card with author, full message, refs and line stats.
+- **Commit history.** Paged commit list per branch with Incoming / Outgoing commits on top, files per commit, and a GitLens-style hover card with author, full message, refs and line stats.
 - **Right-click menus.** Checkout, merge, rebase, reset, rename / delete / create branch, tags, stash push / apply / pop / drop, force push (`--force-with-lease`), revert, create patch.
 - **GitHub Actions pane.** Collapsed by default. Shows the latest 10 workflow runs of each repo's checked-out branch, or any branch via **View Actions** in the branch right-click menu. Expand a run to see its jobs; re-run failed jobs or all jobs, cancel a running run, or open it on GitHub. Refreshes every 30 seconds while open. Uses your own [GitHub CLI](https://cli.github.com) (`gh auth login`).
 - **Feels native.** Follows Orca's light / dark theme and file-icon theme; English and Simplified Chinese. Runs on macOS, Windows and Linux.

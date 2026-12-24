@@ -66,7 +66,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `scm.snapshot`       | Focused workspace + one `git status` summary per repo (parallel, 8 lanes)     |
 | `scm.ui`             | Chrome icons, view mode, AI toggle, folder/file icons                        |
 | `scm.repo`           | Files (status), branches/remotes/tags (one `for-each-ref`), stashes          |
-| `scm.commits`        | `{ commits, more }`, 10 per page (`COMMIT_PAGE`), `skip` for "Load more"                      |
+| `scm.commits`        | `{ commits, more }`, 10 per page (`COMMIT_PAGE`), `skip` for "Load more"; `range: incoming/outgoing` = commits vs `@{upstream}` |
 | `scm.commitFiles`    | Files of a commit or stash                                                   |
 | `scm.commitInfo`     | Hover card: author, full message, refs, file/line stats (merges vs 1st parent) |
 | `scm.stage/unstage/stageAll/discard/discardAll/commit/pull/fetch/push/sync/checkout` | The basic actions |
