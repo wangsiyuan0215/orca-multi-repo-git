@@ -1,4 +1,4 @@
-// The panel <-> worker contract, declared once: src/panel.js and src/worker.ts both read it.
+// The panel <-> worker contract, declared once: src/panel/*.js and src/worker.ts both read it.
 export {}
 
 export type FileGroup = 'conflict' | 'staged' | 'changes' | 'untracked'

@@ -9,7 +9,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Plugin name:** Multi-Repo Git (`orca-plugin.json` `name`)
 - **Plugin id:** `multi-repo-git` (panel id `multi-repo-git`); loaded locally as `local.multi-repo-git` (Orca names the publisher after the install source: GitHub/GitLab owner, or `local` for a folder)
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
-- **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `panel.js`, `ui: "html"`, `whenHidden: "keep"`).
+- **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `panel.css` + `src/panel/*.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
 - **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin validate`, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; the local macOS pre-push hook runs the same gate before every push and release.
@@ -26,7 +26,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 
 ## Architecture (one sentence)
 
-`panel.js` polls the worker every 4 s → `worker.ts` resolves the focused local workspace, scans it for repos (cached), and runs `git` only inside repos that scan returned → the panel re-renders only when the data changed.
+The panel polls the worker every 4 s → `worker.ts` resolves the focused local workspace, scans it for repos (cached), and runs `git` only inside repos that scan returned → the panel re-renders only when the data changed.
 
 ```text
 ┌──────────────────────────────┐   orca.plugin.request('scm.*')   ┌──────────────────────────────┐
@@ -49,9 +49,9 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 | `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
 | `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
-| `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and `panel.js`                                   |
+| `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and the `src/panel/*.js` scripts in order          |
 | `src/panel.css`      | All panel styles, theme variables, animations                                                      |
-| `src/panel.js`       | Panel logic: i18n dictionary, render, menus, tooltips, hover card, polling                         |
+| `src/panel/*.js`     | Panel logic as classic scripts sharing one global scope, loaded in `panel.html` order: `i18n` (ZH dictionary, `t()`), `core` (state, `patch()`), `data` (polling, worker requests), `render` (panes, Changes), `actions` (GitHub Actions), `branches` (Repositories), `overlays` (tooltip, hover card), `menus`, `dom` (helpers), `boot` (event wiring + first refresh, must stay last) |
 | `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
 | `.github/workflows/test.yml` | CI: validate + test with the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; each OS job enforces the gate itself |
@@ -104,10 +104,10 @@ $O plugin check .
 $O plugin dev watch .   # load + stream logs/reloads (interactive)
 ```
 
-Panel script has no type check: after editing `src/panel.js`, at least syntax-check it:
+Panel script has no type check: after editing `src/panel/*.js`, at least syntax-check it:
 
 ```bash
-node --check src/panel.js
+for f in src/panel/*.js; do node --check "$f"; done
 ```
 
 Coverage of the gated files must stay at 100%. Every CI matrix job (Ubuntu and Windows) enforces the gate on its own coverage, and the local macOS pre-push hook enforces it before every push. A quick local look:
@@ -124,7 +124,7 @@ Cross-platform rules (CI enforces them):
 - Child processes: `.cmd`/`.bat` programs (npm agent shims, Windows `orca.cmd`) go through `commandLine()` in `commit-ai.ts`; look binaries up with `findBinary()` (PATHEXT aware); stop process trees with `taskkill /T` on Windows. Orca's CLI is `orca` (macOS), `orca.cmd` (Windows), `orca-ide` (Linux).
 - Tests: fake executables via `nodeBin()`, never `#!/bin/sh` scripts; directory symlinks as `'junction'`; guard OS-only checks with `process.platform`.
 
-New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `panel.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
+New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `src/panel/i18n.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
 
 ## Pre-push gate (local macOS)
 
@@ -199,7 +199,7 @@ Every feature must account for platform differences at both the **host** level a
 
 - **Smallest correct diff.** No new deps (there is no `package.json`), no abstractions, no drive-by refactors.
 - Worker/git code: TypeScript, strict typings from `.orca/types`; types shared with the panel live in `src/protocol.ts`.
-- Panel: plain JS in `panel.js`, DOM built with `createElement` + `textContent` (never inject repo/branch/file names as HTML; `innerHTML` only for SVG from `icons.ts`). Style only with `--orca-*` theme variables; colours Orca does not provide (push green) are defined per `:root` / `:root.dark`.
+- Panel: plain JS in `src/panel/*.js` (no modules: a top-level statement may only use what earlier scripts or its own file define; startup code goes in `boot.js`), DOM built with `createElement` + `textContent` (never inject repo/branch/file names as HTML; `innerHTML` only for SVG from `icons.ts`). Style only with `--orca-*` theme variables; colours Orca does not provide (push green) are defined per `:root` / `:root.dark`.
 - Native dialogs: `confirm()` works in the panel; `prompt()` does not (Electron). Use `askText()` (inline input in the menu) for names.
 - Expand/collapse motion: set `state.toggled` to the toggled key; `twist(open, key)` / `enter(el, key)` animate only that element so polling re-renders do not replay animations. Honour `prefers-reduced-motion`.
 - Leave one runnable check for non-trivial logic in the matching `*.test.ts`.
@@ -218,17 +218,17 @@ Every feature must account for platform differences at both the **host** level a
 
 | Goal                                   | Touch                                                                 |
 | -------------------------------------- | --------------------------------------------------------------------- |
-| Repo header buttons / order            | `repoHead()` in `src/panel.js`                                        |
-| ⋯ / right-click menus                  | `repoMenu()`, `refMenu()`, `commitMenu()`, `stashActions()` in `panel.js`; ops in `runOp()` (`git.ts`) + `GitOp` (`protocol.ts`) |
-| Branch row look (counts, ⇄, colours)   | `refRow()`, `syncCounts()`, `syncState()`, `.ref.*` CSS                |
-| Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in panel  |
+| Repo header buttons / order            | `repoHead()` in `src/panel/render.js`                                 |
+| ⋯ / right-click menus                  | `repoMenu()`, `refMenu()`, `commitMenu()`, `stashActions()` in `src/panel/menus.js`; ops in `runOp()` (`git.ts`) + `GitOp` (`protocol.ts`) |
+| Branch row look (counts, ⇄, colours)   | `refRow()` (`branches.js`), `syncCounts()`, `syncState()` (`dom.js`), `.ref.*` CSS |
+| Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in `src/panel/data.js` |
 | File status parsing                    | `parsePorcelain()` / `STATUS_ARGS` in `git.ts`                         |
 | Repo discovery / cache                 | `findRepos()` (`git.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`worker.ts`) |
-| Strings / language                     | `ZH` dictionary + `t()` in `panel.js`                                  |
+| Strings / language                     | `ZH` dictionary + `t()` in `src/panel/i18n.js`                         |
 | Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
 | File icons                             | `src/icons.ts`                                                         |
 | AI commit message                      | `src/commit-ai.ts`                                                     |
-| GitHub Actions pane                    | `src/github.ts`; panel `renderActions()`, `runBlock()`, `runMenu()`, `loadActions()`; "View Actions" in `refMenu()` |
+| GitHub Actions pane                    | `src/github.ts`; `src/panel/actions.js` (`renderActions()`, `runBlock()`, `runMenu()`), `loadActions()` in `data.js`; "View Actions" in `refMenu()` |
 
 ## Known ceilings (intentional, see `shortcut:` comments)
 

@@ -13,6 +13,16 @@
     <div id="menu" class="menu" role="menu" hidden></div>
     <div id="picker" class="picker" hidden></div>
     <div id="confirm" class="confirm" hidden></div>
-    <script src="panel.js"></script>
+    <!-- Classic scripts share one global scope; order matters and boot.js must stay last. -->
+    <script src="panel/i18n.js"></script>
+    <script src="panel/core.js"></script>
+    <script src="panel/data.js"></script>
+    <script src="panel/render.js"></script>
+    <script src="panel/actions.js"></script>
+    <script src="panel/branches.js"></script>
+    <script src="panel/overlays.js"></script>
+    <script src="panel/menus.js"></script>
+    <script src="panel/dom.js"></script>
+    <script src="panel/boot.js"></script>
   </body>
 </html>
