@@ -19,6 +19,7 @@ import {
   readCommitFiles,
   readCommits,
   readCommitInfo,
+  readDirEntries,
   readFilePatch,
   readPatch,
   readRepo,
@@ -933,5 +934,18 @@ test('pulls, pushes, fast-forwards and force-pushes through a remote', () => {
     rmSync(root, { recursive: true, force: true })
     rmSync(bare, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
+  }
+})
+
+test('reads directory entries only for real directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-readdir-'))
+  try {
+    const file = join(root, 'file.txt')
+    writeFileSync(file, 'x\n')
+    assert.equal(readDirEntries(file), null)
+    assert.equal(readDirEntries(join(root, 'missing')), null)
+    assert.deepEqual(readDirEntries(root)?.map((entry) => entry.name), ['file.txt'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

@@ -73,6 +73,14 @@ export function findRepos(root: string, options: { maxDepth?: number; maxRepos?:
   return scanRepos(root, options).repos
 }
 
+export function readDirEntries(dir: string) {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return null
+  }
+}
+
 export function scanRepos(
   root: string,
   options: { maxDepth?: number; maxRepos?: number } = {}
@@ -87,12 +95,8 @@ export function scanRepos(
       if (hasRepo(dir, 0)) truncated = true
       return
     }
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
+    const entries = readDirEntries(dir)
+    if (!entries) return
     if (entries.some((entry) => entry.name === '.git')) found.push(dir)
     const children = entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name))
     if (depth >= maxDepth) {
@@ -113,12 +117,8 @@ export function scanRepos(
       return false
     }
     probes++
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return false
-    }
+    const entries = readDirEntries(dir)
+    if (!entries) return false
     if (entries.some((entry) => entry.name === '.git')) return true
     return entries.some(
       (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name) && hasRepo(join(dir, entry.name), depth + 1)

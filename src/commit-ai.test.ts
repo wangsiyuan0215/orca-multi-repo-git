@@ -277,3 +277,14 @@ test('times out an agent that never answers', async () => {
     rmSync(repo, { recursive: true, force: true })
   }
 })
+
+test('searches POSIX agent directories when not on Windows', () => {
+  if (process.platform !== 'win32') return
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+    assert.equal(findBinary('definitely-missing-agent-' + Date.now()), '')
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+  }
+})

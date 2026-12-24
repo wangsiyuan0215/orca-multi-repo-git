@@ -758,7 +758,14 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))`
 
       process.execPath = '/nonexistent-orca-app/node'
       process.env.PATH = process.platform === 'win32' ? dirname(git) : gitOnly
-      await open()
+      // On Linux the system install can place orca-ide at /bin/orca-ide; use the macOS name so the fallback runs.
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' })
+      try {
+        await open()
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+      }
       assert.equal(host.callsOf('editor.open').length, 2)
     } finally {
       await worker.deactivate()
@@ -869,4 +876,10 @@ process.stdin.on('data', (chunk) => chunks.push(chunk)).on('end', () => {
     await worker.deactivate()
     rmSync(empty, { recursive: true, force: true })
   }
+})
+
+test('picks the Orca CLI name for each platform', () => {
+  assert.equal(main.orcaCliName('win32'), 'orca.cmd')
+  assert.equal(main.orcaCliName('linux'), 'orca-ide')
+  assert.equal(main.orcaCliName('darwin'), 'orca')
 })

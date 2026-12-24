@@ -597,10 +597,14 @@ function openNativeDiff(workspacePath: string, absFile: string, staged: boolean)
   })
 }
 
+export function orcaCliName(platform: string = process.platform): string {
+  return platform === 'win32' ? 'orca.cmd' : platform === 'linux' ? 'orca-ide' : 'orca'
+}
+
 function orcaCli(): string {
   const configured = process.env.ORCA_CLI_COMMAND?.trim()
   if (configured && existsSync(configured)) return configured
-  const bin = process.platform === 'win32' ? 'orca.cmd' : process.platform === 'linux' ? 'orca-ide' : 'orca'
+  const bin = orcaCliName()
   let dir = dirname(process.execPath)
   for (let i = 0; i < 8; i++) {
     for (const rel of [join('Resources', 'bin', bin), join('resources', 'bin', bin), join('bin', bin)]) {
