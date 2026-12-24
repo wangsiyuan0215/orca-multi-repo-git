@@ -233,6 +233,9 @@ process.stdout.write(JSON.stringify({ ok: true, result: { opened: true } }))
       writeFileSync(join(root, 'README.md'), 'changed again\n')
       await worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' })
       assert.deepEqual(host.callsOf('editor.open').at(-1), { workspaceId: 'ws1', path: 'README.md' })
+
+      rmSync(join(root, 'README.md'))
+      await assert.rejects(worker.request('scm.open', { path: root, file: 'README.md', group: 'changes' }), /Could not open the diff/)
     } finally {
       await worker.deactivate()
     }
@@ -577,11 +580,19 @@ test('rejects malformed requests', async () => {
         ['scm.op', { op: 'nope', ref: 'main' }, /Unknown git operation/],
         ['scm.commits', { ref: 'main', skip: -1 }, /Invalid commit offset/],
         ['scm.commits', { ref: 'main', range: 'sideways' }, /Invalid commit range/],
-        ['scm.commitInfo', {}, /Missing commit/]
+        ['scm.commitInfo', {}, /Missing commit/],
+        ['scm.repo', { path: '' }, /Missing repository path/],
+        ['scm.stage', {}, /Missing file path/],
+        ['scm.stageAll', { groups: [] }, /Missing file group/],
+        ['scm.discard', { file: 'README.md' }, /Missing file group/],
+        ['scm.commits', {}, /Missing ref name/],
+        ['scm.commit', {}, /Commit message is empty/],
+        ['scm.copy', { text: 'x'.repeat(1_000_001) }, /Copy text is too large/]
       ]
       for (const [name, input, error] of cases) {
         await assert.rejects(worker.request(name as 'scm.repo', { path: root, ...input } as never), error)
       }
+      await assert.rejects(worker.request('scm.repo', null as never), /Missing repository path/)
     } finally {
       await worker.deactivate()
     }
@@ -917,4 +928,74 @@ test('picks the Orca CLI name for each platform', () => {
   assert.equal(main.orcaCliName('win32'), 'orca.cmd')
   assert.equal(main.orcaCliName('linux'), 'orca-ide')
   assert.equal(main.orcaCliName('darwin'), 'orca')
+})
+
+test('reads the view mode and AI toggle from Orca settings and generates a message', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-ui-'))
+  const settings = mkdtempSync(join(tmpdir(), 'scm-ui-settings-'))
+  try {
+    initRepo(root)
+    writeFileSync(join(root, 'a.txt'), 'a\n')
+    git(root, ['add', 'a.txt'])
+    const agent = nodeBin(settings, 'fake-ai', `process.stdout.write('Add a\\n')`)
+    const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
+    try {
+      useSettings(settings, { sourceControlViewMode: 'tree', commitMessageAi: { enabled: false } })
+      const ui = await worker.request('scm.ui', {})
+      assert.equal(ui.viewMode, 'tree')
+      assert.equal(ui.ai, false)
+      useSettings(settings, { sourceControlAi: { enabled: true }, commitMessageAi: { agentId: 'custom', customAgentCommand: `"${agent}"` } })
+      assert.equal((await worker.request('scm.ui', {})).ai, true)
+      assert.deepEqual(await worker.request('scm.generate', { path: root }), { message: 'Add a' })
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    resetSettings()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(settings, { recursive: true, force: true })
+  }
+})
+
+test('notes a truncated scan and an unlisted focused workspace', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-many-'))
+  try {
+    for (let i = 0; i < 65; i++) mkdirSync(join(root, `r${i}`, '.git'), { recursive: true })
+    const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
+    try {
+      assert.match((await worker.request('scm.snapshot', {})).scanNote ?? '', /scan hit its limit/)
+    } finally {
+      await worker.deactivate()
+    }
+    const host = mockHost({
+      results: {
+        'workspace.readContext': { workspaceId: 'gone', branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': { workspaces: [], truncated: false }
+      }
+    })
+    const unlisted = await mountWorker(main, { host })
+    try {
+      assert.equal((await unlisted.request('scm.snapshot', {})).unsupported, 'The focused workspace is not listed.')
+    } finally {
+      await unlisted.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('logs a non-Error host failure from the status bar', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.readContext': () => {
+        throw 'host gone'
+      }
+    }
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    assert.ok(worker.logs.some((line) => line.includes('host gone')))
+  } finally {
+    await worker.deactivate()
+  }
 })

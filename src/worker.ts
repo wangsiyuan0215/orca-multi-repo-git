@@ -9,10 +9,8 @@ import {
   checkoutRef,
   commitRepo,
   fetchRepo,
-  scanRepos,
   discardGroups,
   FILES_LIMIT,
-  GitError,
   GIT_OPS,
   pullRepo,
   pushRepo,
@@ -30,7 +28,6 @@ import {
   stageFile,
   stageFiles,
   stageGroups,
-  readRemoteUrl,
   summarizeRepos,
   syncRepo,
   unstageFile,
@@ -41,57 +38,18 @@ import {
 import { readActions, readJobs, runAction } from './github'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
 import type { ActionOp, FileGroup, GitOp, ScmCommitRange, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
+import { refreshStatusBar, startStatusBar, stopStatusBar } from './status-bar'
+import { fail, knownRepos, knownScan, locateWorkspace, lock, requireLocalWorkspace, withRepo } from './workspace'
 
-type Workspace = { id: string; path: string }
+export function deactivate(): void {
+  stopStatusBar()
+}
 
-const locks = new Map<string, Promise<unknown>>()
-const repoCache = new Map<string, { at: number; repos: string[]; truncated: boolean }>()
 /** Per panel: the Actions request still running, aborted when that panel asks again. */
 const actionsRuns = new Map<string, AbortController>()
-// shortcut: new or deleted nested repos show up within this TTL, or at once when a request names an unknown one
-const REPO_SCAN_TTL_MS = 30_000
-const STATUS_POLL_MS = 4000
-const STATUS_TEXT_MAX = 64
-const STATUS_TOOLTIP_MAX = 256
-const STATUS_GAP = '\u00a0\u00a0\u00a0'
-const STATUS_LOADING_GAP = '\u00a0\u00a0'
-const statusLast = new Map<string, string>()
-let statusTimer: ReturnType<typeof setTimeout> | null = null
-let statusGeneration = 0
-let statusBusy = false
-let statusWarned = ''
-let statusSyncing = false
-let statusPending = false
-let statusLabel = ''
-let statusTooltip = ''
-let statusRemoteKey = ''
-let statusRemoteUrl = ''
-
-type StatusPatch = { text?: string; icon?: 'branch'; tooltip?: string; visible?: boolean }
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
-  statusLast.clear()
-  statusWarned = ''
-  statusPending = false
-  statusRemoteKey = ''
-  statusRemoteUrl = ''
-  const generation = ++statusGeneration
-  if (statusTimer) clearTimeout(statusTimer)
-  statusTimer = null
-  orca.commands.register('scm.syncParent', async () => {
-    try {
-      await syncParentRepo(orca)
-    } catch (error) {
-      const message = errorText(error)
-      orca.log(`scm.syncParent failed: ${message}`)
-      await orca.host.call('notifications.show', { title: 'Multi-Repo Git', body: message }).catch(() => {})
-    }
-  })
-  orca.events.on('workspace.changed', async () => {
-    await refreshStatusBar(orca)
-  })
-  await refreshStatusBar(orca)
-  scheduleStatusBar(orca, generation)
+  await startStatusBar(orca)
   orca.panels.handle('scm.snapshot', async () => snapshot(orca))
   orca.panels.handle('scm.ui', async () => readUi())
 
@@ -196,7 +154,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const workspace = await requireLocalWorkspace(orca)
       const views = viewsOf(input)
-      const fresh = Boolean(input && typeof input === 'object' && (input as { fresh?: unknown }).fresh === true)
+      const fresh = prop(input, 'fresh') === true
       return await readActions(knownRepos(workspace.path).map((path) => ({ path, view: views[path] })), fresh, AbortSignal.any([signal, run.signal]))
     } finally {
       if (actionsRuns.get(panel.id) === run) actionsRuns.delete(panel.id)
@@ -296,30 +254,7 @@ async function snapshot(orca: OrcaWorkerApi): Promise<ScmSnapshot> {
   }
 }
 
-async function locateWorkspace(orca: OrcaWorkerApi): Promise<Omit<ScmSnapshot, 'repos' | 'scanNote'>> {
-  const focused = await orca.host.call('workspace.readContext', {})
-  if (!focused?.workspaceId) return { unsupported: 'No workspace is focused.', workspaceId: null, workspacePath: null }
-  const listed = await orca.host.call('workspace.list', {})
-  const row = listed.workspaces.find((item) => item.id === focused.workspaceId)
-  if (!row) return { unsupported: 'The focused workspace is not listed.', workspaceId: focused.workspaceId, workspacePath: null }
-  if (!isLocalHost(row.hostId, row.path)) {
-    return { unsupported: 'SSH and WSL workspaces are not supported.', workspaceId: row.id, workspacePath: row.path }
-  }
-  return { unsupported: null, workspaceId: row.id, workspacePath: row.path }
-}
 
-function knownScan(workspacePath: string, fresh = false): { repos: string[]; truncated: boolean } {
-  const cached = repoCache.get(workspacePath)
-  if (!fresh && cached && Date.now() - cached.at < REPO_SCAN_TTL_MS) return cached
-  const scan = scanRepos(workspacePath)
-  const row = { at: Date.now(), repos: scan.repos, truncated: scan.truncated }
-  repoCache.set(workspacePath, row)
-  return row
-}
-
-function knownRepos(workspacePath: string, fresh = false): string[] {
-  return knownScan(workspacePath, fresh).repos
-}
 
 async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
   const workspace = await requireLocalWorkspace(orca)
@@ -333,214 +268,12 @@ async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Prom
   return detail
 }
 
-export function deactivate(): void {
-  statusGeneration++
-  if (statusTimer) clearTimeout(statusTimer)
-  statusTimer = null
-  statusLast.clear()
-  statusWarned = ''
-  statusPending = false
-  statusRemoteKey = ''
-  statusRemoteUrl = ''
-}
 
-function scheduleStatusBar(orca: OrcaWorkerApi, generation: number): void {
-  statusTimer = setTimeout(async () => {
-    await refreshStatusBar(orca)
-    if (generation === statusGeneration) scheduleStatusBar(orca, generation)
-  }, STATUS_POLL_MS)
-  statusTimer.unref?.()
-}
 
-async function refreshStatusBar(orca: OrcaWorkerApi): Promise<void> {
-  if (statusBusy || statusSyncing) {
-    statusPending = true
-    return
-  }
-  statusBusy = true
-  try {
-    const place = await locateWorkspace(orca)
-    if (!(await statusPaintReady(orca, place))) return
-    if (place.unsupported || !place.workspacePath) {
-      await hideStatusBar(orca)
-      return
-    }
-    const parent = parentRepoPath(place.workspacePath)
-    if (!parent) {
-      if (!(await statusPaintReady(orca, place))) return
-      await hideStatusBar(orca)
-      return
-    }
-    const summary = (await summarizeRepos(place.workspacePath, [parent], (path, work) => lock(resolve(path), work)))[0]!
-    if (summary.error) {
-      if (!(await statusPaintReady(orca, place))) return
-      await showStatusBar(orca, '?', statusText(`Parent repository: ${summary.error}`, STATUS_TOOLTIP_MAX))
-      return
-    }
-    const branch = summary.branch || 'HEAD'
-    const counts = [summary.behind ? `↓${summary.behind}` : '', summary.ahead ? `↑${summary.ahead}` : ''].filter(Boolean).join(' ')
-    const suffix = counts
-    const remote = await cachedRemoteUrl(parent, summary.upstream)
-    if (!(await statusPaintReady(orca, place))) return
-    // NBSP so the status bar does not collapse the gap.
-    const room = Math.max(1, STATUS_TEXT_MAX - suffix.length - (suffix ? STATUS_GAP.length : 0))
-    await showStatusBar(
-      orca,
-      `${statusText(branch, room)}${suffix ? STATUS_GAP + suffix : ''}`,
-      statusText(remote ? `${remote} · ${branch}` : branch, STATUS_TOOLTIP_MAX)
-    )
-  } catch (error) {
-    const message = errorText(error)
-    if (statusWarned !== message) {
-      statusWarned = message
-      orca.log(`status bar: ${message}`)
-    }
-    if (!statusSyncing) await hideStatusBar(orca)
-  } finally {
-    statusBusy = false
-    if (statusPending && !statusSyncing) {
-      statusPending = false
-      await refreshStatusBar(orca)
-    }
-  }
-}
 
-async function statusPaintReady(
-  orca: OrcaWorkerApi,
-  place: Omit<ScmSnapshot, 'repos' | 'scanNote'>
-): Promise<boolean> {
-  if (statusSyncing) {
-    statusPending = true
-    return false
-  }
-  const now = await locateWorkspace(orca)
-  if (now.workspaceId !== place.workspaceId || now.workspacePath !== place.workspacePath) {
-    statusPending = true
-    return false
-  }
-  return true
-}
 
-async function cachedRemoteUrl(path: string, upstream: string | null): Promise<string> {
-  // shortcut: a changed remote URL stays stale until the parent path or upstream changes
-  const key = path + '\0' + (upstream ?? '')
-  if (key === statusRemoteKey) return statusRemoteUrl
-  statusRemoteUrl = await readRemoteUrl(path, upstream)
-  statusRemoteKey = key
-  return statusRemoteUrl
-}
 
-async function hideStatusBar(orca: OrcaWorkerApi): Promise<void> {
-  statusLabel = ''
-  statusTooltip = ''
-  await setStatusItem(orca, 'parent', { visible: false })
-}
 
-async function showStatusBar(orca: OrcaWorkerApi, text: string, tooltip: string): Promise<void> {
-  statusLabel = text
-  statusTooltip = tooltip
-  await setStatusItem(orca, 'parent', { visible: true, icon: 'branch', text, tooltip })
-}
-
-async function showStatusLoading(orca: OrcaWorkerApi): Promise<void> {
-  const loading = statusLoadingText()
-  const suffix = STATUS_LOADING_GAP + loading
-  const text = (statusLabel ? statusText(statusLabel, STATUS_TEXT_MAX - suffix.length) : '') + suffix
-  await setStatusItem(orca, 'parent', { visible: true, icon: 'branch', text, tooltip: statusTooltip || loading })
-}
-
-function statusLoadingText(): string {
-  return /^zh\b/i.test(statusLocale()) ? '加载中…' : 'Loading…'
-}
-
-function statusLocale(): string {
-  const settings = readOrcaSettings()
-  const lang = typeof settings.uiLanguage === 'string' ? settings.uiLanguage : 'system'
-  if (lang && lang !== 'system') {
-    const locale = lang.startsWith('plugin:') ? lang.slice(lang.lastIndexOf('/') + 1) : lang
-    return locale.replaceAll('_', '-')
-  }
-  const apple = process.platform === 'darwin' ? (spawnSync('defaults', ['read', '-g', 'AppleLocale'], { encoding: 'utf8' }).stdout?.trim() || '') : ''
-  const appleLocale = apple.replaceAll('_', '-')
-  if (appleLocale) return appleLocale
-  return (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || 'en').replaceAll('_', '-')
-}
-
-async function setStatusItem(orca: OrcaWorkerApi, id: string, patch: StatusPatch): Promise<void> {
-  const key = JSON.stringify(patch)
-  if (statusLast.get(id) === key) return
-  try {
-    await orca.host.call('statusBar.update', { id, ...patch })
-    statusLast.set(id, key)
-    statusWarned = ''
-  } catch (error) {
-    const message = errorText(error)
-    if (statusWarned !== message) {
-      statusWarned = message
-      orca.log(`statusBar.update ${id}: ${message}`)
-    }
-  }
-}
-
-function parentRepoPath(workspacePath: string): string | null {
-  const root = resolve(workspacePath)
-  if (!existsSync(join(root, '.git'))) return null
-  if (knownRepos(workspacePath).includes(root)) return root
-  return knownRepos(workspacePath, true).includes(root) ? root : null
-}
-
-async function syncParentRepo(orca: OrcaWorkerApi): Promise<void> {
-  const workspace = await requireLocalWorkspace(orca)
-  const parent = parentRepoPath(workspace.path)
-  if (!parent) throw fail('action_failed', 'No parent repository in this workspace.')
-  if (statusSyncing) return
-  statusSyncing = true
-  await showStatusLoading(orca)
-  try {
-    await withRepo(workspace, parent, async () => {
-      syncRepo(parent)
-      orca.panels.post('scm.changed', { workspaceId: workspace.id })
-    })
-  } finally {
-    statusSyncing = false
-    await refreshStatusBar(orca)
-  }
-}
-
-function statusText(value: string, max: number): string {
-  const clean = value
-    .replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, ' ')
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
-    .trim()
-  const text = clean || '?'
-  return text.length > max ? text.slice(0, max - 1) + '…' : text
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-async function withRepo<T>(workspace: Workspace, path: string, work: () => T | Promise<T>): Promise<T> {
-  const target = resolve(path)
-  if (!knownRepos(workspace.path).includes(target) && !knownRepos(workspace.path, true).includes(target)) {
-    throw fail('invalid_params', 'Unknown repository.')
-  }
-  return lock(target, work)
-}
-
-async function requireLocalWorkspace(orca: OrcaWorkerApi): Promise<Workspace> {
-  const place = await locateWorkspace(orca)
-  if (place.unsupported || !place.workspaceId || !place.workspacePath) {
-    throw fail('action_failed', place.unsupported ?? 'Workspace unavailable.')
-  }
-  return { id: place.workspaceId, path: place.workspacePath }
-}
-
-function isLocalHost(hostId: string | null, path: string): boolean {
-  if (hostId && hostId !== 'local') return false
-  const lower = path.toLowerCase()
-  return !lower.includes('wsl.localhost') && !lower.includes('wsl$') && !lower.startsWith('//wsl')
-}
 
 function repoPath(input: unknown): string {
   const path = field(input, 'path')
@@ -555,7 +288,7 @@ function filePath(input: unknown): string {
 }
 
 function fileList(input: unknown): string[] {
-  const files = input && typeof input === 'object' ? (input as { files?: unknown }).files : undefined
+  const files = prop(input, 'files')
   if (!Array.isArray(files) || files.length === 0 || files.some((file) => typeof file !== 'string' || !file)) {
     throw fail('invalid_params', 'Missing file path.')
   }
@@ -563,7 +296,7 @@ function fileList(input: unknown): string[] {
 }
 
 function groupList(input: unknown): FileGroup[] | null {
-  const groups = input && typeof input === 'object' ? (input as { groups?: unknown }).groups : undefined
+  const groups = prop(input, 'groups')
   if (groups === undefined) return null
   if (!Array.isArray(groups) || groups.length === 0) throw fail('invalid_params', 'Missing file group.')
   return groups.map((group) => {
@@ -630,7 +363,7 @@ function orcaCli(): string {
 }
 
 function discardList(input: unknown): { path: string; group: 'conflict' | 'staged' | 'changes' | 'untracked' }[] {
-  const files = input && typeof input === 'object' ? (input as { files?: unknown }).files : undefined
+  const files = prop(input, 'files')
   if (!Array.isArray(files) || files.length === 0) throw fail('invalid_params', 'Missing file path.')
   return files.map((file) => {
     if (!file || typeof file !== 'object') throw fail('invalid_params', 'Missing file path.')
@@ -661,7 +394,7 @@ function refOf(input: unknown): string {
 }
 
 function refsOf(input: unknown): string[] | undefined {
-  const refs = input && typeof input === 'object' ? (input as { refs?: unknown }).refs : undefined
+  const refs = prop(input, 'refs')
   if (refs === undefined) return undefined
   if (!Array.isArray(refs) || !refs.length || refs.length > 500 || !refs.every((ref) => typeof ref === 'string' && ref)) {
     throw fail('invalid_params', 'Invalid ref list.')
@@ -670,14 +403,14 @@ function refsOf(input: unknown): string[] | undefined {
 }
 
 function skipOf(input: unknown): number {
-  const skip = input && typeof input === 'object' ? (input as { skip?: unknown }).skip : undefined
+  const skip = prop(input, 'skip')
   if (skip === undefined) return 0
   if (typeof skip !== 'number' || !Number.isInteger(skip) || skip < 0) throw fail('invalid_params', 'Invalid commit offset.')
   return skip
 }
 
 function rangeOf(input: unknown): ScmCommitRange | undefined {
-  const range = input && typeof input === 'object' ? (input as { range?: unknown }).range : undefined
+  const range = prop(input, 'range')
   if (range === undefined || range === 'incoming' || range === 'outgoing') return range
   throw fail('invalid_params', 'Invalid commit range.')
 }
@@ -696,13 +429,13 @@ function opOf(input: unknown): GitOp {
 }
 
 function viewsOf(input: unknown): Record<string, string | undefined> {
-  const views = input && typeof input === 'object' ? (input as { views?: unknown }).views : undefined
+  const views = prop(input, 'views')
   if (!views || typeof views !== 'object') return {}
   return Object.fromEntries(Object.entries(views).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== ''))
 }
 
 function runIdOf(input: unknown): number {
-  const runId = input && typeof input === 'object' ? (input as { runId?: unknown }).runId : undefined
+  const runId = prop(input, 'runId')
   if (typeof runId !== 'number' || !Number.isSafeInteger(runId) || runId <= 0) throw fail('invalid_params', 'Invalid workflow run.')
   return runId
 }
@@ -719,32 +452,15 @@ function checkoutKind(input: unknown): 'local' | 'remote' | 'tag' {
   throw fail('invalid_params', 'Cannot check out this ref.')
 }
 
+function prop(input: unknown, key: string): unknown {
+  return input && typeof input === 'object' ? (input as Record<string, unknown>)[key] : undefined
+}
+
 function field(input: unknown, key: string): string | undefined {
-  if (!input || typeof input !== 'object') return undefined
-  const value = (input as Record<string, unknown>)[key]
+  const value = prop(input, key)
   return typeof value === 'string' ? value : undefined
 }
 
-async function lock<T>(key: string, work: () => T | Promise<T>): Promise<T> {
-  const previous = locks.get(key) ?? Promise.resolve()
-  let release!: () => void
-  const current = new Promise<void>((resolveLock) => {
-    release = resolveLock
-  })
-  const chained = previous.then(() => current)
-  locks.set(key, chained)
-  // Never rejects: every link only waits on a `current` that is always resolved.
-  await previous
-  try {
-    return await work()
-  } catch (error) {
-    if (error instanceof GitError) throw fail(error.code, error.message)
-    throw error
-  } finally {
-    release()
-    if (locks.get(key) === chained) locks.delete(key)
-  }
-}
 
 function revealPath(abs: string): void {
   let target = abs
@@ -772,6 +488,3 @@ function writeClipboard(text: string): void {
   if (!copied) throw fail('internal', 'Could not copy.')
 }
 
-function fail(code: string, message: string): Error {
-  return Object.assign(new Error(message), { code })
-}

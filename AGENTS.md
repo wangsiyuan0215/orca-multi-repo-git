@@ -44,7 +44,9 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | -------------------- | -------------------------------------------------------------------------------------------------- |
 | `orca-plugin.json`   | Manifest: one panel `multi-repo-git`, worker `src/worker.ts`, capabilities                         |
 | `src/protocol.ts`    | The panel ↔ worker contract (`PluginRequests` / `PluginPanelEvents`); both sides read it           |
-| `src/worker.ts`      | Request handlers, workspace resolution, repo-list cache, per-repo lock, input validation          |
+| `src/worker.ts`      | Request handlers and input validation                                                              |
+| `src/workspace.ts`   | Focused-workspace resolution, repo-list cache (`knownRepos`), `withRepo` guard, per-repo lock      |
+| `src/status-bar.ts`  | Parent-repo status-bar item (own 4 s timer) and the "Sync Parent Repository" command                 |
 | `src/git.ts`         | All git calls: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`          |
 | `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
@@ -110,7 +112,7 @@ Panel script has no type check: after editing `src/panel/*.js`, at least syntax-
 for f in src/panel/*.js; do node --check "$f"; done
 ```
 
-Coverage of the gated files must stay at 100%. Every CI matrix job (Ubuntu and Windows) enforces the gate on its own coverage, and the local macOS pre-push hook enforces it before every push. A quick local look:
+Coverage of the gated files (`GATED` in `.github/scripts/coverage.mjs`; add every new worker-side `.ts` there) must stay at 100%. Every CI matrix job (Ubuntu and Windows) enforces the gate on its own coverage, and the local macOS pre-push hook enforces it before every push. A quick local look:
 
 ```bash
 rm -rf /tmp/mrg-cov && NODE_V8_COVERAGE=/tmp/mrg-cov $O plugin test . && node .github/scripts/coverage.mjs /tmp/mrg-cov
@@ -223,7 +225,7 @@ Every feature must account for platform differences at both the **host** level a
 | Branch row look (counts, ⇄, colours)   | `refRow()` (`branches.js`), `syncCounts()`, `syncState()` (`dom.js`), `.ref.*` CSS |
 | Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in `src/panel/data.js` |
 | File status parsing                    | `parsePorcelain()` / `STATUS_ARGS` in `git.ts`                         |
-| Repo discovery / cache                 | `findRepos()` (`git.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`worker.ts`) |
+| Repo discovery / cache                 | `findRepos()` (`git.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`workspace.ts`) |
 | Strings / language                     | `ZH` dictionary + `t()` in `src/panel/i18n.js`                         |
 | Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
 | File icons                             | `src/icons.ts`                                                         |
