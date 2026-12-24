@@ -506,7 +506,7 @@ async function toggle(kind, path) {
     void saveUi()
     if (!state.ui.open[key]) return
     try {
-      await loadJobs(path)
+      await paneLoading('actions', () => loadJobs(path))
     } catch (error) {
       state.error = error.message || String(error)
     }
@@ -516,9 +516,9 @@ async function toggle(kind, path) {
   await saveUi()
   if (kind !== 'g' && kind !== 'a' && state.ui.open[key]) {
     try {
-      if (kind === 'r') await repoPaneLoading(() => loadCommits(path))
+      if (kind === 'r') await paneLoading('branches', () => loadCommits(path))
       else if (kind === 'k') {
-        if (!state.files[path]) await repoPaneLoading(() => loadCommitFiles(path))
+        if (!state.files[path]) await paneLoading('branches', () => loadCommitFiles(path))
       } else await loadRepo(path)
       state.error = ''
     } catch (error) {
@@ -543,14 +543,14 @@ function refreshAll() {
 }
 
 let repoLoads = 0
-let repoPaneLoads = 0
+const paneLoads = { branches: 0, actions: 0 }
 
-async function repoPaneLoading(work) {
-  document.body.classList.toggle('repo-loading', ++repoPaneLoads > 0)
+async function paneLoading(pane, work) {
+  document.body.classList.toggle(pane + '-loading', ++paneLoads[pane] > 0)
   try {
     return await work()
   } finally {
-    document.body.classList.toggle('repo-loading', --repoPaneLoads > 0)
+    document.body.classList.toggle(pane + '-loading', --paneLoads[pane] > 0)
   }
 }
 
@@ -628,15 +628,20 @@ async function loadActions(fresh) {
   if (!state.ui.actions || !state.snapshot?.workspaceId || state.snapshot.unsupported) return
   actionsAbort = new AbortController()
   try {
-    const actions = await orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000, signal: actionsAbort.signal })
+    const signal = actionsAbort.signal
+    const actions = await paneLoading('actions', () =>
+      orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000, signal })
+    )
     if (seq !== actionsSeq) return
     state.actions = actions
     state.actionsError = ''
     const listed = new Set(actions.repos.flatMap((repo) => repo.runs.map((run) => repo.path + '|' + run.id)))
-    await Promise.all(
-      Object.keys(state.ui.open)
-        .filter((key) => state.ui.open[key] && key.startsWith('j:') && listed.has(key.slice(2)))
-        .map((key) => loadJobs(key.slice(2)).catch(() => {}))
+    await paneLoading('actions', () =>
+      Promise.all(
+        Object.keys(state.ui.open)
+          .filter((key) => state.ui.open[key] && key.startsWith('j:') && listed.has(key.slice(2)))
+          .map((key) => loadJobs(key.slice(2)).catch(() => {}))
+      )
     )
   } catch (error) {
     if (seq === actionsSeq) state.actionsError = error.message || String(error)
@@ -650,24 +655,25 @@ async function loadJobs(key) {
   state.jobs[key] = jobs
 }
 
-async function actionOp(item, run, op) {
+function actionOp(item, run, op) {
   const key = item.path + '|' + run.id
   state.runPending[key] = true
   render(true)
-  try {
-    const fresh = await orca.plugin.request('scm.actionOp', { path: item.path, runId: run.id, op }, { timeoutMs: 60000 })
-    if (state.actions) state.actions = { ...state.actions, repos: state.actions.repos.map((repo) => (repo.path === fresh.path ? fresh : repo)) }
-    state.error = ''
-  } catch (error) {
-    state.error = error.message || String(error)
-  }
-  render(true)
-  // GitHub takes a moment to queue the run again; look once more before dropping the spinner.
-  setTimeout(async () => {
+  return paneLoading('actions', async () => {
+    try {
+      const fresh = await orca.plugin.request('scm.actionOp', { path: item.path, runId: run.id, op }, { timeoutMs: 60000 })
+      if (state.actions) state.actions = { ...state.actions, repos: state.actions.repos.map((repo) => (repo.path === fresh.path ? fresh : repo)) }
+      state.error = ''
+    } catch (error) {
+      state.error = error.message || String(error)
+    }
+    render(true)
+    // GitHub takes a moment to queue the run again; look once more before dropping the spinner.
+    await new Promise((resolve) => setTimeout(resolve, 5000))
     await loadActions(true)
     delete state.runPending[key]
     render(true)
-  }, 5000)
+  })
 }
 
 async function viewActions(repo, item) {
@@ -993,10 +999,10 @@ function pane(key, title, snapshot, body) {
         actions.append(tab)
       }
     }
-    actions.append(spinBtn(t('Refresh repositories'), () => repoPaneLoading(refreshAll), true))
+    actions.append(spinBtn(t('Refresh repositories'), () => paneLoading('branches', refreshAll), true))
   }
   head.append(actions)
-  if (key === 'branches') {
+  if (key !== 'changes') {
     const progress = document.createElement('div')
     progress.className = 'pane-progress'
     progress.setAttribute('aria-hidden', 'true')
@@ -1202,7 +1208,7 @@ async function setActionsExpanded(snapshot, open) {
   const missing = keys.filter((key) => !state.jobs[key])
   if (!missing.length) return
   try {
-    await Promise.all(missing.map((key) => loadJobs(key)))
+    await paneLoading('actions', () => Promise.all(missing.map((key) => loadJobs(key))))
   } catch (error) {
     state.error = error.message || String(error)
   }
@@ -1924,7 +1930,7 @@ function loadMoreBtn(key) {
   button.addEventListener('click', async () => {
     button.disabled = true
     try {
-      await repoPaneLoading(() => loadCommits(key, true))
+      await paneLoading('branches', () => loadCommits(key, true))
       state.error = ''
     } catch (error) {
       state.error = error.message || String(error)

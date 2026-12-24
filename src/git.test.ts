@@ -404,7 +404,7 @@ test('writes a file as of a commit or stash for the editor', () => {
     const dropped = rev()
 
     const copy = writeRevisionFile(root, added.slice(0, 7), '中文/图 片.bin')
-    assert.equal(copy, join(realpathSync(root), '.git', 'orca-multi-repo-git', added, '中文', '图 片.bin'))
+    assert.equal(realpathSync.native(copy), join(realpathSync.native(root), '.git', 'orca-multi-repo-git', added, '中文', '图 片.bin'))
     assert.deepEqual(readFileSync(copy), bytes)
     assert.deepEqual(readFileSync(writeRevisionFile(root, dropped, '中文/图 片.bin')), bytes)
 

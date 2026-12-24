@@ -229,9 +229,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const hash = field(input, 'hash')
     return withRepo(workspace, path, async () => {
       if (hash) {
-        // git prints the real path, so compare against the real workspace path (macOS /var vs /private/var, symlinked folders).
-        const copy = realpathSync(writeRevisionFile(path, hash, file))
-        const root = realpathSync(workspace.path)
+        // git prints the real long path: compare real paths (macOS /var vs /private/var, symlinks, Windows 8.3 names like RUNNER~1).
+        const copy = realpathSync.native(writeRevisionFile(path, hash, file))
+        const root = realpathSync.native(workspace.path)
         if (!isInside(root, copy)) throw fail('action_failed', 'This repository keeps its git folder outside the workspace, so Orca cannot open that version.')
         await orca.host.call('editor.open', { workspaceId: workspace.id, path: relative(root, copy).split(sep).join('/') })
         return { opened: true as const }

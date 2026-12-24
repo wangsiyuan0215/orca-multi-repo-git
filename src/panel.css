@@ -200,7 +200,8 @@ textarea:focus-visible {
   opacity: 0;
   transition: opacity 0.15s;
 }
-body.repo-loading .pane-progress {
+body.branches-loading .branches > .pane-progress,
+body.actions-loading .actions > .pane-progress {
   opacity: 1;
   transition-delay: 0.15s;
 }
