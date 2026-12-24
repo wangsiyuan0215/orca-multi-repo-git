@@ -451,6 +451,10 @@ body.loading #progress {
   margin-left: auto;
   flex: none;
 }
+.pane.branches > .pane-head > .head-actions,
+.pane.actions > .pane-head > .head-actions {
+  gap: 3px;
+}
 .icon {
   width: 20px;
   height: 18px;
