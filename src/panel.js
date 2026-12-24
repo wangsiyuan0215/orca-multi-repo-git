@@ -25,6 +25,7 @@ const ZH = {
   'No commits': '没有提交',
   'Load more': '加载更多',
   'This repository keeps its git folder outside the workspace, so Orca cannot open that version.': '这个仓库的 git 目录在工作区之外，Orca 无法打开该版本的文件。',
+  'Current branch': '当前分支',
   Incoming: '待拉取',
   Outgoing: '待推送',
   '{0} commits to pull from {1}': '{0} 个提交待从 {1} 拉取',
@@ -2031,6 +2032,14 @@ function refRow(repo, item) {
       }
     }
     row.append(actions)
+  }
+  if (item.kind === 'local' && item.current) {
+    const mark = iconSpan('current-mark', chrome('circle-target'))
+    mark.removeAttribute('aria-hidden')
+    mark.setAttribute('role', 'img')
+    mark.setAttribute('aria-label', t('Current branch'))
+    bindTip(mark, t('Current branch'))
+    row.append(mark)
   }
   return row
 }

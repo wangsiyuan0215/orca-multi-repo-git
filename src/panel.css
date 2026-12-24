@@ -824,6 +824,20 @@ button.sync-count:hover {
   margin-left: auto;
   padding-left: 6px;
 }
+.current-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 2px;
+  color: var(--orca-muted-foreground);
+}
+.current-mark svg {
+  width: 14px;
+  height: 14px;
+}
 .menu-caption {
   padding: 2px 6px 4px;
   color: var(--orca-muted-foreground);
