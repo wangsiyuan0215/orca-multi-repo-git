@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
-import { findBinary } from './commit-ai'
+import { findBinary } from './exec'
 import { nodeBin, resetSettings, useSettings } from './test-support'
 import * as main from './worker'
 
@@ -941,11 +941,11 @@ test('reads the view mode and AI toggle from Orca settings and generates a messa
     const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
     try {
       useSettings(settings, { sourceControlViewMode: 'tree', commitMessageAi: { enabled: false } })
-      const ui = await worker.request('scm.ui', {})
+      const ui = await worker.request('scm.ui')
       assert.equal(ui.viewMode, 'tree')
       assert.equal(ui.ai, false)
       useSettings(settings, { sourceControlAi: { enabled: true }, commitMessageAi: { agentId: 'custom', customAgentCommand: `"${agent}"` } })
-      assert.equal((await worker.request('scm.ui', {})).ai, true)
+      assert.equal((await worker.request('scm.ui')).ai, true)
       assert.deepEqual(await worker.request('scm.generate', { path: root }), { message: 'Add a' })
     } finally {
       await worker.deactivate()
@@ -963,7 +963,7 @@ test('notes a truncated scan and an unlisted focused workspace', async () => {
     for (let i = 0; i < 65; i++) mkdirSync(join(root, `r${i}`, '.git'), { recursive: true })
     const worker = await mountWorker(main, { host: localWorkspaceHost(root) })
     try {
-      assert.match((await worker.request('scm.snapshot', {})).scanNote ?? '', /scan hit its limit/)
+      assert.match((await worker.request('scm.snapshot')).scanNote ?? '', /scan hit its limit/)
     } finally {
       await worker.deactivate()
     }
@@ -975,7 +975,7 @@ test('notes a truncated scan and an unlisted focused workspace', async () => {
     })
     const unlisted = await mountWorker(main, { host })
     try {
-      assert.equal((await unlisted.request('scm.snapshot', {})).unsupported, 'The focused workspace is not listed.')
+      assert.equal((await unlisted.request('scm.snapshot')).unsupported, 'The focused workspace is not listed.')
     } finally {
       await unlisted.deactivate()
     }

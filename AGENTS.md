@@ -47,14 +47,16 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `src/worker.ts`      | Request handlers and input validation                                                              |
 | `src/workspace.ts`   | Focused-workspace resolution, repo-list cache (`knownRepos`), `withRepo` guard, per-repo lock      |
 | `src/status-bar.ts`  | Parent-repo status-bar item (own 4 s timer) and the "Sync Parent Repository" command                 |
-| `src/git.ts`         | All git calls: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`          |
+| `src/git.ts`         | All git operations: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`     |
+| `src/exec.ts`        | Child processes: git runner (`gitBin`/`git`/`gitAsync`/`gitOk`, concurrency cap), `GitError`, `findBinary`, `commandLine` (Windows `.cmd`) |
+| `src/scan.ts`        | Repo discovery: `scanRepos` / `findRepos`, bounded in depth and count                              |
 | `src/icons.ts`       | Lucide chrome icons + active Orca file-icon theme (reads Orca's profile SQLite settings, cached 2 s) |
 | `src/commit-ai.ts`   | AI commit message via the agent configured in Orca's Source Control AI settings                    |
 | `src/github.ts`      | GitHub Actions via `gh` (`MULTI_REPO_GIT_GH` overrides the binary): remote → `owner/name`, runs/jobs, 30 s cache, re-run/cancel of listed runs only |
 | `src/panel.html`     | Panel entry: markup shell only, loads `panel.css` and the `src/panel/*.js` scripts in order          |
 | `src/panel.css`      | All panel styles, theme variables, animations                                                      |
 | `src/panel/*.js`     | Panel logic as classic scripts sharing one global scope, loaded in `panel.html` order: `i18n` (ZH dictionary, `t()`), `core` (state, `patch()`), `data` (polling, worker requests), `render` (panes, Changes), `actions` (GitHub Actions), `branches` (Repositories), `overlays` (tooltip, hover card), `menus`, `dom` (helpers), `boot` (event wiring + first refresh, must stay last) |
-| `src/*.test.ts`      | `orca/testing` tests (git, worker, icons, commit-ai)                                               |
+| `src/*.test.ts`      | `orca/testing` tests (git, exec, worker, icons, commit-ai, github)                                 |
 | `src/test-support.ts` | Test-only helpers: `nodeBin` (cross-platform fake executable), `useSettings` (temp Orca settings DB) |
 | `.github/workflows/test.yml` | CI: validate + test with the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; each OS job enforces the gate itself |
 | `.github/scripts/coverage.mjs` | Coverage gate: merges `NODE_V8_COVERAGE` dirs, fails below 100% and lists every line/column not run |
@@ -123,7 +125,7 @@ rm -rf /tmp/mrg-cov && NODE_V8_COVERAGE=/tmp/mrg-cov $O plugin test . && node .g
 Cross-platform rules (CI enforces them):
 
 - Paths: compare with `isInside()` (handles other Windows drives), never `startsWith('/')`; send repo-relative paths to the panel with `/`.
-- Child processes: `.cmd`/`.bat` programs (npm agent shims, Windows `orca.cmd`) go through `commandLine()` in `commit-ai.ts`; look binaries up with `findBinary()` (PATHEXT aware); stop process trees with `taskkill /T` on Windows. Orca's CLI is `orca` (macOS), `orca.cmd` (Windows), `orca-ide` (Linux).
+- Child processes: `.cmd`/`.bat` programs (npm agent shims, Windows `orca.cmd`) go through `commandLine()` in `exec.ts`; look binaries up with `findBinary()` (PATHEXT aware); stop process trees with `taskkill /T` on Windows. Orca's CLI is `orca` (macOS), `orca.cmd` (Windows), `orca-ide` (Linux).
 - Tests: fake executables via `nodeBin()`, never `#!/bin/sh` scripts; directory symlinks as `'junction'`; guard OS-only checks with `process.platform`.
 
 New user-visible text: add the English key to `t('…')` **and** its Chinese entry in the `ZH` dictionary in `src/panel/i18n.js`. Worker error messages are English; add common ones to `ZH` so `t(state.error)` translates them.
@@ -225,7 +227,7 @@ Every feature must account for platform differences at both the **host** level a
 | Branch row look (counts, ⇄, colours)   | `refRow()` (`branches.js`), `syncCounts()`, `syncState()` (`dom.js`), `.ref.*` CSS |
 | Commit paging                          | `COMMIT_PAGE` / `readCommits()` in `git.ts`, `loadCommits()` in `src/panel/data.js` |
 | File status parsing                    | `parsePorcelain()` / `STATUS_ARGS` in `git.ts`                         |
-| Repo discovery / cache                 | `findRepos()` (`git.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`workspace.ts`) |
+| Repo discovery / cache                 | `scanRepos()` (`scan.ts`), `knownRepos()` / `REPO_SCAN_TTL_MS` (`workspace.ts`) |
 | Strings / language                     | `ZH` dictionary + `t()` in `src/panel/i18n.js`                         |
 | Theme colours / hover / motion         | `:root` variables and keyframes in `panel.css`                         |
 | File icons                             | `src/icons.ts`                                                         |

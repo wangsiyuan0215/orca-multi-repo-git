@@ -9,8 +9,6 @@ import {
   commitRepo,
   COMMIT_PAGE,
   fetchRepo,
-  findRepos,
-  scanRepos,
   isInside,
   pullRepo,
   pushRepo,
@@ -20,7 +18,6 @@ import {
   readCommitFiles,
   readCommits,
   readCommitInfo,
-  readDirEntries,
   readFilePatch,
   readPatch,
   readRepo,
@@ -39,6 +36,7 @@ import {
   writeRevisionFile,
   REVISION_TTL_MS
 } from './git'
+import { findRepos, readDirEntries, scanRepos } from './scan'
 import type { GitOp } from './protocol'
 import './test-support'
 

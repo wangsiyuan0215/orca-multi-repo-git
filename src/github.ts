@@ -1,6 +1,6 @@
 // GitHub Actions through the user's own `gh` CLI: the plugin holds no token, gh talks to api.github.com.
 import { execFile } from 'node:child_process'
-import { commandLine, findBinary } from './commit-ai'
+import { commandLine, findBinary } from './exec'
 import { mapLimit, readBranchRemote } from './git'
 import type { ActionJob, ActionOp, ActionRun, ActionsSnapshot, RepoActions, RunState } from './protocol'
 

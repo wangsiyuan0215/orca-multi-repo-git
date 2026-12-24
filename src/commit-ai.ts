@@ -1,9 +1,10 @@
 // Generate a commit message with the same Source Control AI settings Orca uses.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { accessSync, constants, existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { readCommitDraft, GitError } from './git'
+import { agentDirs, commandLine, findBinary, GitError } from './exec'
+import { readCommitDraft } from './git'
 import { readOrcaSettings } from './icons'
 
 const GENERATE_TIMEOUT_MS = 110_000
@@ -173,48 +174,6 @@ function firstAvailableAgent(): string {
     if (spec && findBinary(spec.binary)) return id
   }
   return ''
-}
-
-// Where agent installers put binaries that a GUI-launched Orca may not have on PATH.
-function agentDirs(): string[] {
-  const home = homedir()
-  if (process.platform === 'win32') return [join(home, '.local', 'bin'), join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'npm')]
-  return [join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin']
-}
-
-/** Full path of an installed binary, searched like a shell would (PATHEXT on Windows); '' when missing. */
-export function findBinary(binary: string): string {
-  if (binary.includes('/') || binary.includes('\\')) return existsSync(binary) ? binary : ''
-  const pathExt = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
-  const exts = process.platform !== 'win32' || pathExt.some((ext: string) => binary.toUpperCase().endsWith(ext.toUpperCase())) ? [''] : pathExt
-  for (const dir of [...(process.env.PATH || '').split(delimiter), ...agentDirs()]) {
-    if (!dir) continue
-    for (const ext of exts) {
-      const candidate = join(dir, binary + ext)
-      try {
-        accessSync(candidate, constants.X_OK)
-        return candidate
-      } catch {
-        // keep looking
-      }
-    }
-  }
-  return ''
-}
-
-/**
- * Windows runs .cmd/.bat files (npm's agent shims, Orca's CLI) only through cmd.exe. Every argument
- * is quoted; quotes, % and line breaks are refused because cmd.exe would still interpret them.
- */
-export function commandLine(file: string, args: string[]): { file: string; args: string[]; windowsVerbatimArguments?: true } {
-  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args }
-  const parts = [file, ...args]
-  if (parts.some((part) => /["%\r\n]/.test(part))) throw new GitError('Cannot pass quotes, % or line breaks to a .cmd program.')
-  return {
-    file: process.env.ComSpec || 'cmd.exe',
-    args: ['/d', '/v:off', '/s', '/c', `"${parts.map((part) => `"${part}"`).join(' ')}"`],
-    windowsVerbatimArguments: true
-  }
 }
 
 function spawnText(binary: string, args: string[], repo: string, cwd: string, stdin: string): Promise<string> {

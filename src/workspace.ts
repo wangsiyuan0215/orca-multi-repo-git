@@ -1,7 +1,8 @@
 // Workspace resolution, the repo-scan cache and the per-repo lock: the guard every git call goes through.
 import { resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { GitError, scanRepos } from './git'
+import { GitError } from './exec'
+import { scanRepos } from './scan'
 import type { ScmSnapshot } from './protocol'
 
 export type Workspace = { id: string; path: string }

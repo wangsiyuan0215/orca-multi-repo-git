@@ -6,15 +6,14 @@ import { mock } from 'node:test'
 import { assert, test } from 'orca/testing'
 import {
   agentSpec,
-  commandLine,
   commitPrompt,
-  findBinary,
   generateCommitMessage,
   parseCommitMessage,
   splitArgs,
   STOPPED,
   stopCommitMessage
 } from './commit-ai'
+import { commandLine, findBinary } from './exec'
 import { nodeBin, resetSettings, useSettings } from './test-support'
 
 function stagedRepo(): string {

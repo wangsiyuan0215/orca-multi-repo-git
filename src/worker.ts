@@ -4,7 +4,8 @@ import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { commandLine, generateCommitMessage, stopCommitMessage } from './commit-ai'
+import { generateCommitMessage, stopCommitMessage } from './commit-ai'
+import { commandLine } from './exec'
 import {
   checkoutRef,
   commitRepo,

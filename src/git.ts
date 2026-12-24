@@ -1,21 +1,15 @@
 // Local git only. Callers pass absolute repo paths that the worker has already
 // checked against the current workspace scan.
-import { execFile, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { GIT_TIMEOUT_MS, GitError, git, gitAllowDiff, gitAllowDiffAsync, gitArgs, gitAsync, gitBin, gitOk, spawnOptions } from './exec'
 import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmCommitRange, ScmFile, ScmOperation, ScmRef, ScmRepoDetail, ScmRepoSummary, ScmStash } from './protocol'
 
-const GIT_TIMEOUT_MS = 30_000
 const PULL_TIMEOUT_MS = 110_000
 const SYNC_STEP_TIMEOUT_MS = 35_000
-const GIT_MAX_BUFFER = 64 * 1024 * 1024
 const SUMMARY_CONCURRENCY = 8
-const GIT_CONCURRENCY = 8
-const SCAN_MAX_DEPTH = 3
-const SCAN_MAX_REPOS = 64
-// shortcut: generated folders are skipped unless that folder is itself a repo
-const SCAN_SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'target', 'out', '.next', '.turbo', 'coverage', '.cache', '.output', '.nuxt'])
 export const FILES_LIMIT = 2000
 const REF_FORMAT = [
   'for-each-ref',
@@ -25,14 +19,6 @@ const REF_FORMAT = [
   'refs/tags'
 ]
 const STASH_ARGS = ['stash', 'list', '--format=%gd%x09%ct%x09%s']
-
-export class GitError extends Error {
-  readonly code = 'action_failed'
-  constructor(message: string) {
-    super(message)
-    this.name = 'GitError'
-  }
-}
 
 export function isInside(root: string, target: string): boolean {
   const rel = relative(resolve(root), resolve(target))
@@ -101,70 +87,6 @@ export function workspaceRelative(workspace: string, repo: string, file: string)
   const rel = relative(resolve(workspace), abs)
   if (!rel || rel.startsWith('..')) throw new GitError('File is outside the workspace.')
   return rel.split(sep).join('/')
-}
-
-export function findRepos(root: string, options: { maxDepth?: number; maxRepos?: number } = {}): string[] {
-  return scanRepos(root, options).repos
-}
-
-export function readDirEntries(dir: string) {
-  try {
-    return readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return null
-  }
-}
-
-export function scanRepos(
-  root: string,
-  options: { maxDepth?: number; maxRepos?: number } = {}
-): { repos: string[]; truncated: boolean } {
-  const maxDepth = options.maxDepth ?? SCAN_MAX_DEPTH
-  const maxRepos = options.maxRepos ?? SCAN_MAX_REPOS
-  const found: string[] = []
-  let truncated = false
-  let probes = 0
-  const walk = (dir: string, depth: number) => {
-    if (found.length >= maxRepos) {
-      if (hasRepo(dir, 0)) truncated = true
-      return
-    }
-    const entries = readDirEntries(dir)
-    if (!entries) return
-    if (entries.some((entry) => entry.name === '.git')) found.push(dir)
-    const children = entries.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name))
-    if (depth >= maxDepth) {
-      if (children.some((entry) => hasRepo(join(dir, entry.name), 0))) truncated = true
-      return
-    }
-    for (let i = 0; i < children.length; i++) {
-      if (found.length >= maxRepos) {
-        if (children.slice(i).some((entry) => hasRepo(join(dir, entry.name), 0))) truncated = true
-        return
-      }
-      walk(join(dir, children[i]!.name), depth + 1)
-    }
-  }
-  const hasRepo = (dir: string, depth: number): boolean => {
-    if (depth > 16 || probes > 4000) {
-      truncated = true
-      return false
-    }
-    probes++
-    const entries = readDirEntries(dir)
-    if (!entries) return false
-    if (entries.some((entry) => entry.name === '.git')) return true
-    return entries.some(
-      (entry) => entry.isDirectory() && !entry.isSymbolicLink() && !skipScanDir(dir, entry.name) && hasRepo(join(dir, entry.name), depth + 1)
-    )
-  }
-  walk(resolve(root), 0)
-  return { repos: found, truncated }
-}
-
-function skipScanDir(parent: string, name: string): boolean {
-  if (name === '.git' || name === 'node_modules') return true
-  return SCAN_SKIP.has(name) && !existsSync(join(parent, name, '.git'))
 }
 
 export async function summarizeRepos(
@@ -954,22 +876,6 @@ function splitZ(raw: string): string[] {
   return raw.split('\0').filter((part) => part.length > 0)
 }
 
-function gitAllowDiff(repo: string, args: string[]): string {
-  try {
-    return git(repo, args)
-  } catch {
-    return ''
-  }
-}
-
-async function gitAllowDiffAsync(repo: string, args: string[]): Promise<string> {
-  try {
-    return await gitAsync(repo, args)
-  } catch {
-    return ''
-  }
-}
-
 function untrackedPatch(repo: string, files: Pick<ScmFile, 'path' | 'group'>[]): string {
   const chunks: string[] = []
   for (const file of files) {
@@ -984,76 +890,4 @@ function untrackedPatch(repo: string, files: Pick<ScmFile, 'path' | 'group'>[]):
 
 function hasHead(repo: string): boolean {
   return gitOk(repo, ['rev-parse', '--verify', 'HEAD'])
-}
-
-let gitBinary = ''
-
-function gitBin(): string {
-  if (gitBinary) return gitBinary
-  // macOS /usr/bin/git is an xcrun shim that costs ~30 ms per spawn; the exec-path binary is the real git.
-  // Elsewhere keep the PATH git: Git for Windows' libexec git.exe needs the DLL path its wrapper sets up.
-  const exec = process.platform === 'darwin' ? spawnSync('git', ['--exec-path'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS }).stdout?.trim() : ''
-  const real = exec ? join(exec, 'git') : ''
-  gitBinary = real && existsSync(real) ? real : 'git'
-  return gitBinary
-}
-
-// core.quotepath=false: print non-ASCII paths as UTF-8 instead of quoted octal escapes, whatever the user's git config says.
-function gitArgs(repo: string, args: string[]): string[] {
-  return ['-C', repo, '-c', 'core.quotepath=false', ...args]
-}
-
-function spawnOptions(timeout: number, repo: string) {
-  const ceiling = dirname(resolve(repo))
-  const existing = process.env.GIT_CEILING_DIRECTORIES
-  const GIT_CEILING_DIRECTORIES = existing ? ceiling + (process.platform === 'win32' ? ';' : ':') + existing : ceiling
-  return {
-    encoding: 'utf8' as const,
-    timeout,
-    maxBuffer: GIT_MAX_BUFFER,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_CEILING_DIRECTORIES }
-  }
-}
-
-function gitOk(repo: string, args: string[]): boolean {
-  return spawnSync(gitBin(), gitArgs(repo, args), spawnOptions(GIT_TIMEOUT_MS, repo)).status === 0
-}
-
-let gitActive = 0
-const gitWait: (() => void)[] = []
-
-async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
-  while (gitActive >= GIT_CONCURRENCY) await new Promise<void>((resolveWait) => gitWait.push(resolveWait))
-  gitActive++
-  try {
-    return await work()
-  } finally {
-    gitActive--
-    gitWait.shift()?.()
-  }
-}
-
-function gitAsync(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): Promise<string> {
-  if (!existsSync(join(repo, '.git'))) return Promise.reject(new GitError(`Not a git repository: ${repo}`))
-  return withGitSlot(
-    () =>
-      new Promise((resolveGit, reject) => {
-        execFile(gitBin(), gitArgs(repo, args), spawnOptions(timeout, repo), (error, stdout, stderr) => {
-          if (error) reject(new GitError((stderr || stdout || error.message).trim()))
-          else resolveGit(stdout)
-        })
-      })
-  )
-}
-
-function git(repo: string, args: string[], timeout = GIT_TIMEOUT_MS): string {
-  if (!existsSync(join(repo, '.git'))) throw new GitError(`Not a git repository: ${repo}`)
-  // shortcut: mutations and repo detail still use spawnSync and block the worker per call; move them to gitAsync if a slow repo stalls other requests
-  const result = spawnSync(gitBin(), gitArgs(repo, args), spawnOptions(timeout, repo))
-  if (result.error) throw new GitError(result.error.message)
-  if (result.status !== 0) {
-    const detail = (result.stderr || result.stdout || `git ${args[0]} failed`).trim()
-    throw new GitError(detail)
-  }
-  return result.stdout
 }

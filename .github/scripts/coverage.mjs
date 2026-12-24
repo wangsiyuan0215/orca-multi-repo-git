@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { SourceMap } from 'node:module'
 import { join } from 'node:path'
 
-const GATED = ['git.ts', 'commit-ai.ts', 'worker.ts', 'workspace.ts', 'status-bar.ts', 'github.ts']
+const GATED = ['git.ts', 'exec.ts', 'scan.ts', 'commit-ai.ts', 'worker.ts', 'workspace.ts', 'status-bar.ts', 'github.ts']
 const positions = new Map(GATED.map((name) => [name, new Map()]))
 const strip = (url) => url.split('?')[0]
 
