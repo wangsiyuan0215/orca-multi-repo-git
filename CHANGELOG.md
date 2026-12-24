@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.1 — 2026-12-24
+
+### Bug Fixes
+
+- Switching to another workspace now refreshes the GitHub Actions pane instead of showing the previous workspace's runs.
+- The branch picker's scrollbar no longer overlaps the branch names.
+
+### Improvements
+
+- Starting a new GitHub Actions refresh cancels the request that is still running, so older results no longer replace newer ones.
+
 ## 1.7.0 — 2026-12-23
 
 ### Features
