@@ -35,7 +35,7 @@ function changeRepo(repo) {
       const group = document.createElement('div')
       group.className = 'group'
       group.append(groupHead(repo, block, open))
-      if (open) group.append(enter(fileList(repo, block.files, 0, true), key))
+      if (open) group.append(enter(fileList(repo, block.files, 0, block.title), key))
       body.append(group)
     }
     if (detail.filesMore) body.append(empty(t('{0} more files', detail.filesMore)))
@@ -145,14 +145,38 @@ function groupHead(repo, block, open) {
   button.append(twist(open, 'g:' + repo.path + '|' + block.title), title, badge(block.files.length))
   button.addEventListener('click', () => toggle('g', repo.path + '|' + block.title))
   head.append(button)
+  const actions = document.createElement('div')
+  actions.className = 'head-actions'
+  const folders = state.ui.viewMode === 'tree' ? folderKeys(repo, block) : []
+  if (folders.length) {
+    const expanded = folders.every((key) => state.ui.open[key] !== false)
+    actions.append(
+      iconBtn(chrome(expanded ? 'chevrons-down-up' : 'chevrons-up-down'), t(expanded ? 'Collapse All' : 'Expand All'), async () => {
+        for (const key of folders) state.ui.open[key] = !expanded
+        await saveUi()
+        render(true)
+      })
+    )
+  }
   if (block.title === 'Changes') {
-    const actions = document.createElement('div')
-    actions.className = 'head-actions'
     actions.append(
       iconBtn(chrome('undo-2'), t('Discard All Changes'), () => discardAll(repo, block.files)),
       iconBtn(chrome('plus'), t('Stage All Changes'), () => stageAll(repo, block.files))
     )
-    head.append(actions)
   }
+  if (actions.childNodes.length) head.append(actions)
   return head
+}
+
+function folderKeys(repo, block) {
+  const keys = []
+  const walk = (nodes) => {
+    for (const node of nodes) {
+      if (node.kind === 'file') continue
+      keys.push(folderKey(repo, block.title, node.path))
+      walk(node.children)
+    }
+  }
+  walk(buildTree(block.files))
+  return keys
 }

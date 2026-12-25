@@ -424,6 +424,8 @@
 .file:hover .row-actions,
 .file:focus-within .row-actions,
 .file.selected .row-actions,
+.folder:hover .row-actions,
+.folder:focus-within .row-actions,
 .ref:hover .row-actions,
 .ref:focus-within .row-actions,
 .ref.operating .row-actions,

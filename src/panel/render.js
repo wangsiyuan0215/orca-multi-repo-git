@@ -387,21 +387,26 @@ function operationButtons(repo, info, className = 'row-actions op-actions') {
   return actions
 }
 
-function fileList(repo, files, depth, actions, uniform) {
+// group: the Changes group title (enables row actions and keeps its folder state apart), false for commit/stash files.
+function fileList(repo, files, depth, group, uniform) {
   const box = document.createElement('div')
   box.className = 'file-list'
-  if (state.ui.viewMode === 'tree') renderTree(box, repo, buildTree(files), depth, actions, uniform)
-  else for (const file of files) box.append(fileRow(repo, file, depth, actions, false, uniform))
+  if (state.ui.viewMode === 'tree') renderTree(box, repo, buildTree(files), depth, group, uniform)
+  else for (const file of files) box.append(fileRow(repo, file, depth, !!group, false, uniform))
   return box
 }
 
-function renderTree(box, repo, nodes, depth, actions, uniform) {
+function folderKey(repo, group, path) {
+  return 'f:' + repo.path + '|' + (group ? group + '|' : '') + path
+}
+
+function renderTree(box, repo, nodes, depth, group, uniform) {
   for (const node of nodes) {
     if (node.kind === 'file') {
-      box.append(fileRow(repo, node.file, depth, actions, true, uniform))
+      box.append(fileRow(repo, node.file, depth, !!group, true, uniform))
       continue
     }
-    const key = 'f:' + repo.path + '|' + node.path
+    const key = folderKey(repo, group, node.path)
     const open = state.ui.open[key] !== false
     const row = document.createElement('div')
     row.className = 'folder'
@@ -421,6 +426,19 @@ function renderTree(box, repo, nodes, depth, actions, uniform) {
       render(true)
     })
     row.append(btn)
+    const unstaged = group ? treeFiles(node.children).filter((file) => file.group !== 'staged') : []
+    if (group === 'Staged Changes' || unstaged.length) {
+      const rowActions = document.createElement('div')
+      rowActions.className = 'row-actions'
+      rowActions.append(
+        group === 'Staged Changes'
+          ? iconBtn(chrome('minus'), t('Unstage {0}', node.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: node.path }))
+          : iconBtn(chrome('plus'), t('Stage {0}', node.path), () =>
+              run(repo.path, 'scm.stageAll', { path: repo.path, files: unstaged.map((file) => file.path) })
+            )
+      )
+      row.append(rowActions)
+    }
     box.append(row)
     if (open) {
       const kids = document.createElement('div')
@@ -430,10 +448,14 @@ function renderTree(box, repo, nodes, depth, actions, uniform) {
         '--guide-x',
         uniform ? 'calc(var(--indent) + var(--step) * ' + depth + ' + 8px)' : 'calc(var(--indent) + ' + (30 + depth * 12) + 'px)'
       )
-      renderTree(kids, repo, node.children, depth + 1, actions, uniform)
+      renderTree(kids, repo, node.children, depth + 1, group, uniform)
       box.append(kids)
     }
   }
+}
+
+function treeFiles(nodes) {
+  return nodes.flatMap((node) => (node.kind === 'file' ? [node.file] : treeFiles(node.children)))
 }
 
 function fileRow(repo, file, depth, actions, tree, uniform) {

@@ -107,6 +107,11 @@ test('groups untracked files and commits staged work', async () => {
     const asyncDetail = await readRepoAsync(root)
     assert.equal(asyncDetail.files.some((file) => file.path === 'other.txt' && file.group === 'staged'), true)
     unstageFile(root, 'other.txt')
+    mkdirSync(join(root, 'src/deep'), { recursive: true })
+    writeFileSync(join(root, 'src/deep/new.txt'), 'n\n')
+    stageFile(root, 'src/deep/new.txt')
+    unstageFile(root, 'src')
+    assert.equal(readRepo(root).files.some((file) => file.path === 'src/deep/new.txt' && file.group === 'untracked'), true)
     discardGroups(root, ['untracked'])
     assert.equal(readRepo(root).files.some((file) => file.path === 'other.txt'), false)
   } finally {
@@ -651,6 +656,11 @@ test('reads the branch of a repo with no commits yet', async () => {
     stageFile(root, 'notes.txt')
     unstageFile(root, 'notes.txt')
     assert.equal(readRepo(root).files.some((file) => file.path === 'notes.txt' && file.group === 'untracked'), true)
+    mkdirSync(join(root, 'sub'))
+    writeFileSync(join(root, 'sub/a.txt'), 'a\n')
+    stageFile(root, 'sub/a.txt')
+    unstageFile(root, 'sub')
+    assert.equal(readRepo(root).files.some((file) => file.group === 'staged'), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -236,7 +236,7 @@ export function stageFile(repo: string, file: string): void {
 export function unstageFile(repo: string, file: string): void {
   const path = safeRepoFile(repo, file)
   if (hasHead(repo)) git(repo, ['restore', '--staged', '--', path])
-  else git(repo, ['rm', '--cached', '--', path])
+  else git(repo, ['rm', '-r', '--cached', '--', path])
 }
 
 export function stageFiles(repo: string, files: string[]): void {
