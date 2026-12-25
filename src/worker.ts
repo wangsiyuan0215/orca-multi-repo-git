@@ -51,7 +51,7 @@ const actionsRuns = new Map<string, AbortController>()
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   await startStatusBar(orca)
-  orca.panels.handle('scm.snapshot', async () => snapshot(orca))
+  orca.panels.handle('scm.snapshot', async (input) => snapshot(orca, prop(input, 'fresh') === true))
   orca.panels.handle('scm.ui', async () => readUi())
 
   orca.panels.handle('scm.repo', async (input) => {
@@ -244,10 +244,10 @@ function decorateFile(file: ScmFile): ScmFile {
   return { ...file, icon: resolveFileIcon(file.path) }
 }
 
-async function snapshot(orca: OrcaWorkerApi): Promise<ScmSnapshot> {
+async function snapshot(orca: OrcaWorkerApi, fresh = false): Promise<ScmSnapshot> {
   const place = await locateWorkspace(orca)
   if (place.unsupported || !place.workspacePath) return { ...place, scanNote: null, repos: [] }
-  const scan = knownScan(place.workspacePath)
+  const scan = knownScan(place.workspacePath, fresh)
   return {
     ...place,
     scanNote: scan.truncated ? 'Some repositories were skipped because the workspace scan hit its limit.' : null,

@@ -11,34 +11,41 @@ function setBusy(busy, spin) {
   if (spin || !busy) document.body.classList.toggle('busy', busy)
 }
 
-function iconBtn(svg, aria, handler) {
+function iconBtn(svg, aria, handler, key = aria) {
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'icon'
   button.innerHTML = svg
   bindTip(button, aria)
-  pendingClick(button, aria, handler)
+  pendingClick(button, key, handler)
   return button
 }
 
 const pendingKeys = new Set()
 
 // Keyed by label, not element: render() rebuilds buttons while the action runs.
-function pendingClick(button, key, handler) {
+function markPending(button, key) {
   button.dataset.pending = key
   if (pendingKeys.has(key)) setPending(button, true)
-  button.addEventListener('click', async (event) => {
+}
+
+function pendingClick(button, key, handler) {
+  markPending(button, key)
+  button.addEventListener('click', (event) => {
     event.stopPropagation()
-    if (pendingKeys.has(key)) return
-    pendingKeys.add(key)
-    setPending(button, true)
-    try {
-      await handler()
-    } finally {
-      pendingKeys.delete(key)
-      for (const el of document.querySelectorAll('button.pending')) if (el.dataset.pending === key) setPending(el, false)
-    }
+    if (!pendingKeys.has(key)) void withPending(key, handler)
   })
+}
+
+async function withPending(key, work) {
+  pendingKeys.add(key)
+  for (const el of document.querySelectorAll('[data-pending]')) if (el.dataset.pending === key) setPending(el, true)
+  try {
+    return await work()
+  } finally {
+    pendingKeys.delete(key)
+    for (const el of document.querySelectorAll('button.pending')) if (el.dataset.pending === key) setPending(el, false)
+  }
 }
 
 function setPending(button, on) {
@@ -131,7 +138,7 @@ function syncBlocked(repo) {
 function syncCountBtn(repo) {
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'sync-count'
+  button.className = 'sync-count net'
   if (repo.behind) {
     const down = document.createElement('span')
     down.className = 'behind'
@@ -147,11 +154,11 @@ function syncCountBtn(repo) {
   const both = repo.behind && repo.ahead
   const tip = both ? t('Sync {0}', repo.name) : repo.behind ? t('Pull {0}', repo.name) : t('Push {0}', repo.name)
   bindTip(button, tip)
-  button.addEventListener('click', (event) => {
-    event.stopPropagation()
-    if (both) void run(repo.path, 'scm.sync', { path: repo.path }, 120000)
-    else if (repo.behind) void run(repo.path, 'scm.pull', { path: repo.path }, 120000)
-    else void run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+  // Same key as the header's Sync / Push / Pull buttons, so both spin together.
+  pendingClick(button, tip, () => {
+    if (both) return run(repo.path, 'scm.sync', { path: repo.path }, 120000)
+    if (repo.behind) return run(repo.path, 'scm.pull', { path: repo.path }, 120000)
+    return run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
   })
   return button
 }

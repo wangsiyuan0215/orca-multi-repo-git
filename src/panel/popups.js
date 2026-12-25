@@ -39,7 +39,8 @@ function openContextMenu(event, anchor, items) {
   openMenu(anchor, items, atPointer ? new DOMRect(event.clientX, event.clientY, 0, 0) : anchor.getBoundingClientRect())
 }
 
-function askConfirm(message, okLabel) {
+// With `checks` ({ label, disabled }), resolves to the checkbox states instead of `true`; `false` on cancel.
+function askConfirm(message, okLabel, checks = []) {
   return new Promise((resolve) => {
     closeMenu(false)
     closePicker()
@@ -67,10 +68,22 @@ function askConfirm(message, okLabel) {
     ok.type = 'button'
     ok.className = 'confirm-ok'
     ok.textContent = okLabel || t('Confirm')
+    const boxes = checks.map((check) => {
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.disabled = Boolean(check.disabled)
+      return input
+    })
+    const labels = checks.map((check, index) => {
+      const label = document.createElement('label')
+      label.className = 'confirm-check'
+      label.append(boxes[index], check.label)
+      return label
+    })
     cancel.addEventListener('click', () => closeConfirm(false))
-    ok.addEventListener('click', () => closeConfirm(true))
+    ok.addEventListener('click', () => closeConfirm(checks.length ? boxes.map((input) => input.checked) : true))
     actions.append(cancel, ok)
-    box.append(icon, text, actions)
+    box.append(icon, text, ...labels, actions)
     confirmEl.replaceChildren(box)
     confirmEl.hidden = false
     confirmAnswer = resolve
@@ -84,7 +97,7 @@ function closeConfirm(ok) {
   confirmEl.replaceChildren()
   const resolve = confirmAnswer
   confirmAnswer = null
-  resolve?.(!!ok)
+  resolve?.(Array.isArray(ok) ? ok : !!ok)
 }
 
 function askText(label, value, optional) {
@@ -155,7 +168,7 @@ function fillPicker() {
     button.addEventListener('click', () => {
       const repo = pickerRepo
       closePicker()
-      if (!row.current) void run(repo.path, 'scm.checkout', { path: repo.path, branch: row.name, kind: row.kind })
+      if (!row.current) void withPending('checkout:' + repo.path, () => run(repo.path, 'scm.checkout', { path: repo.path, branch: row.name, kind: row.kind }))
     })
     list.append(button)
   }
@@ -332,8 +345,10 @@ function menuEntry(host, item) {
   button.addEventListener('click', async (event) => {
     event.stopPropagation()
     if (item.submenu) return openSubmenu(button, item, host, true)
+    // Repo menus (⋯ or right-click on the repo header) spin that repo's ⋯ while the action runs.
+    const key = menuAnchor?.closest?.('.repo-head')?.querySelector('[data-pending^="more:"]')?.dataset.pending
     closeMenu(false)
-    await item.action()
+    await (key ? withPending(key, item.action) : item.action())
   })
   return button
 }
@@ -385,7 +400,7 @@ confirmEl.addEventListener('mousedown', (event) => {
 })
 confirmEl.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') closeConfirm(false)
-  else if (event.key === 'Enter' && document.activeElement?.classList.contains('confirm-ok')) closeConfirm(true)
+  else if (event.key === 'Enter' && document.activeElement?.classList.contains('confirm-ok')) document.activeElement.click()
   else return
   event.preventDefault()
 })

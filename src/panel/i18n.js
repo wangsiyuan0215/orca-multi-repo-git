@@ -88,6 +88,9 @@ const ZH = {
   'Delete Branch': '删除分支',
   'Delete branch {0}? This cannot be undone.': '删除分支 {0}？此操作无法撤销。',
   'Delete {0} branches? This cannot be undone.': '删除 {0} 个分支？此操作无法撤销。',
+  'Also delete {0} on the remote': '同时删除远端 {0}',
+  'Also delete the remote branches': '同时删除远端分支',
+  'Force delete (unmerged commits are lost)': '强制删除（未合并的提交会丢失）',
   'Delete {0} tags? This cannot be undone.': '删除 {0} 个标签？此操作无法撤销。',
   'Drop {0} stashes? This cannot be undone.': '删除 {0} 个储藏？此操作无法撤销。',
   '{0} could not be deleted, usually because it is not fully merged. Force delete? Its unmerged commits will be lost.':

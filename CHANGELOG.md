@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.10.0 — 2026-12-25
+
+### Features
+
+- Deleting a local branch now asks, in the same confirmation, whether to also delete its branch on the remote and whether to force the delete (`git branch -D`, unmerged commits are lost). Both are off by default; the remote option is greyed out when the branch has no upstream.
+
+### Bug Fixes
+
+- Fetch on the checked-out branch's row in Repositories failed with "input: Invalid input". It works again.
+- Fetch, Push, Pull and other actions started from the Repositories pane now show its progress line at the top of the pane, not only the one at the top of the panel.
+
+### Improvements
+
+- The Refresh buttons now also look for repositories added to the workspace since the last scan, instead of waiting up to 30 seconds.
+- While an action runs, the ⋯ menu button, the branch button (checkout) and the ↓/↑ count button in a repository header show a spinner, like the other action buttons.
+
 ## 1.9.0 — 2026-12-24
 
 ### Features

@@ -91,6 +91,12 @@ test('lists local repos in the focused workspace and refuses unknown paths', asy
     assert.equal(snap.repos.length, 1)
     assert.equal(snap.repos[0]?.dirty, 1)
 
+    // A repo added later hides behind the 30 s scan cache until a snapshot asks for a fresh walk.
+    mkdirSync(join(root, 'late'))
+    initRepo(join(root, 'late'))
+    assert.equal((await worker.request('scm.snapshot')).repos.length, 1)
+    assert.equal((await worker.request('scm.snapshot', { fresh: true })).repos.length, 2)
+
     const ui = await worker.request('scm.ui')
     assert.equal(typeof ui.chrome['refresh-cw'], 'string')
     assert.equal(ui.viewMode, 'list')

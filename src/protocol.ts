@@ -190,7 +190,8 @@ export type ActionOp = 'rerunFailed' | 'rerun' | 'cancel'
 
 declare module 'orca' {
   interface PluginRequests {
-    'scm.snapshot': { output: ScmSnapshot }
+    /** `fresh` skips the 30 s repo-list cache and walks the workspace again (the Refresh buttons). */
+    'scm.snapshot': { input?: { fresh?: boolean }; output: ScmSnapshot }
     'scm.ui': { output: ScmUi }
     'scm.repo': { input: { path: string }; output: ScmRepoDetail }
     'scm.stage': { input: { path: string; file: string }; output: ScmRepoDetail }

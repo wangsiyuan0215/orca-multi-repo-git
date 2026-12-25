@@ -264,8 +264,9 @@ function repoHead(repo, open, kind) {
     cluster.className = 'repo-sync'
     const branch = document.createElement('button')
     branch.type = 'button'
-    branch.className = 'repo-branch'
+    branch.className = 'repo-branch net'
     branch.innerHTML = chrome('git-branch')
+    markPending(branch, 'checkout:' + repo.path)
     const branchName = document.createElement('span')
     branchName.textContent = repo.branch + (repo.dirty ? '*' : '')
     branch.append(branchName)

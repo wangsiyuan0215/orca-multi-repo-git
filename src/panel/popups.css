@@ -217,6 +217,23 @@
   line-height: 18px;
   white-space: pre-wrap;
 }
+.confirm-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.confirm-check input {
+  flex: none;
+  margin: 1px 0 0;
+  accent-color: var(--orca-primary);
+}
+.confirm-check:has(input:disabled) {
+  color: var(--orca-muted-foreground);
+}
 .confirm-actions {
   display: flex;
   gap: 8px;

@@ -75,7 +75,9 @@ async function doRefresh(force, token) {
       state.uiChrome = uiChrome
       uiChromeAt = Date.now()
     }
-    const snapshot = await orca.plugin.request('scm.snapshot')
+    const fresh = rescanNext
+    rescanNext = false
+    const snapshot = await orca.plugin.request('scm.snapshot', { fresh })
     if (token !== refreshSeq) return
     const workspaceChanged = state.snapshot?.workspaceId !== snapshot.workspaceId
     state.snapshot = snapshot
@@ -271,7 +273,11 @@ async function loadRepo(path, token = refreshSeq) {
   return detail
 }
 
+// Set by the Refresh buttons only: the next snapshot walks the workspace again instead of using the 30 s repo-list cache.
+let rescanNext = false
+
 function refreshAll() {
+  rescanNext = true
   document.body.classList.add('refreshing')
   return refresh(true).finally(() => document.body.classList.remove('refreshing'))
 }
@@ -465,14 +471,23 @@ function splitKey(key) {
   return cut < 0 ? [key, ''] : [key.slice(0, cut), key.slice(cut + 1)]
 }
 
-async function run(path, name, input, timeoutMs) {
+// The pane the user last clicked in; menus and confirms open outside the panes, so clicks there keep it.
+let actionPane = ''
+
+function run(path, name, input, timeoutMs) {
+  const work = () => runRequest(path, name, input, timeoutMs)
+  return actionPane === 'branches' ? paneLoading('branches', work) : work()
+}
+
+async function runRequest(path, name, input, timeoutMs) {
   const token = ++refreshSeq
   state.error = ''
   setBusy(true, true)
   render(true)
   let ok = false
   try {
-    const detail = await orca.plugin.request(name, input, timeoutMs ? { timeoutMs } : undefined)
+    // Orca rejects request input that is not plain JSON, so `undefined` fields must be dropped.
+    const detail = await orca.plugin.request(name, JSON.parse(JSON.stringify(input)), timeoutMs ? { timeoutMs } : undefined)
     if (token !== refreshSeq) return
     state.details[path] = detail
     state.repoErrors[path] = ''

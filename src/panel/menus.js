@@ -1,6 +1,7 @@
 // The menus themselves: repo, file, branch, stash, commit and batch actions, built from the popups.js primitives.
 function moreBtn(repo) {
-  const button = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(button, repoMenu(repo)))
+  const button = iconBtn(chrome('ellipsis'), t('More Actions…'), () => openMenu(button, repoMenu(repo)), 'more:' + repo.path)
+  button.classList.add('net')
   button.setAttribute('aria-haspopup', 'menu')
   return button
 }
@@ -173,13 +174,30 @@ function batchMenu(repo, items) {
 
 async function deleteBranches(repo, refs) {
   const message = refs.length === 1 ? t('Delete branch {0}? This cannot be undone.', refs[0]) : t('Delete {0} branches? This cannot be undone.', refs.length)
-  if (!(await askConfirm(message, t('Confirm')))) return
-  await run(repo.path, 'scm.op', { path: repo.path, op: 'deleteBranch', refs }, 120000)
-  const left = refs.filter((ref) => state.details[repo.path]?.branches.some((branch) => branch.name === ref))
-  if (!left.length) return
-  const force = t('{0} could not be deleted, usually because it is not fully merged. Force delete? Its unmerged commits will be lost.', left.join(', '))
-  if (!(await askConfirm(force, t('Force Delete')))) return
-  await run(repo.path, 'scm.op', { path: repo.path, op: 'forceDeleteBranch', refs: left }, 120000)
+  const upstreams = new Map()
+  for (const branch of state.details[repo.path]?.branches || []) {
+    if (refs.includes(branch.name) && branch.upstream && !branch.gone) upstreams.set(branch.name, branch.upstream)
+  }
+  const answer = await askConfirm(message, t('Confirm'), [
+    {
+      label: refs.length === 1 && upstreams.size ? t('Also delete {0} on the remote', upstreams.get(refs[0])) : t('Also delete the remote branches'),
+      disabled: !upstreams.size
+    },
+    { label: t('Force delete (unmerged commits are lost)') }
+  ])
+  if (!answer) return
+  const [remote, force] = answer
+  await run(repo.path, 'scm.op', { path: repo.path, op: force ? 'forceDeleteBranch' : 'deleteBranch', refs }, 120000)
+  const remaining = () => refs.filter((ref) => state.details[repo.path]?.branches.some((branch) => branch.name === ref))
+  const left = remaining()
+  if (left.length && !force) {
+    const again = t('{0} could not be deleted, usually because it is not fully merged. Force delete? Its unmerged commits will be lost.', left.join(', '))
+    if (await askConfirm(again, t('Force Delete'))) await run(repo.path, 'scm.op', { path: repo.path, op: 'forceDeleteBranch', refs: left }, 120000)
+  }
+  if (!remote) return
+  const kept = remaining()
+  const gone = refs.filter((ref) => upstreams.has(ref) && !kept.includes(ref)).map((ref) => upstreams.get(ref))
+  if (gone.length) await run(repo.path, 'scm.op', { path: repo.path, op: 'deleteRemoteBranch', refs: gone }, 120000)
 }
 
 function commitMenu(repo, commit) {
