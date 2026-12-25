@@ -99,11 +99,16 @@ export async function runAction(path: string, runId: number, op: ActionOp): Prom
   const running = run.state === 'running'
   const allowed = op === 'cancel' ? running : !running && (op === 'rerun' || run.state === 'failed' || run.state === 'cancelled')
   if (!allowed) throw new Error('This run cannot do that now.')
-  await gh(
-    op === 'cancel'
-      ? ['run', 'cancel', String(runId), '-R', repo.slug]
-      : ['run', 'rerun', String(runId), '-R', repo.slug, ...(op === 'rerunFailed' ? ['--failed'] : [])]
-  )
+  if (op === 'cancel') {
+    // gh reports any 409 as "completed", but GitHub also answers 409 for a run still in progress whose cancel is
+    // under way or that is stuck; force-cancel is GitHub's documented fallback for a run that ignores cancel.
+    await gh(['run', 'cancel', String(runId), '-R', repo.slug]).catch((error: Error) => {
+      if (!/cannot cancel a workflow run that is completed/i.test(error.message)) throw error
+      return gh(['api', '-X', 'POST', `repos/${repo.slug}/actions/runs/${runId}/force-cancel`])
+    })
+  } else {
+    await gh(['run', 'rerun', String(runId), '-R', repo.slug, ...(op === 'rerunFailed' ? ['--failed'] : [])])
+  }
   return (await cached(path, view, true)) ?? repo
 }
 

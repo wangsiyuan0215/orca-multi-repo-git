@@ -50,6 +50,7 @@ const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8')
 if (mode === 'auth') { process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\\n'); process.exit(4) }
 if (mode === 'fail') { process.stderr.write('HTTP 404: Not Found\\nmore detail\\n'); process.exit(1) }
 if (mode === 'slow') setTimeout(() => {}, 60000)
+if (mode === 'conflict' && args[1] === 'cancel') { process.stderr.write('Cannot cancel a workflow run that is completed\\n'); process.exit(1) }
 if (args[1] === 'list') process.stdout.write(${JSON.stringify(JSON.stringify(RUNS))})
 if (args[0] === 'api') process.stdout.write(${JSON.stringify(JSON.stringify({ jobs: JOBS }))})
 `
@@ -172,6 +173,14 @@ test('lists runs per viewed branch, re-runs and cancels only listed runs', async
     const cancelled = await runAction(repo, 12, 'cancel')
     assert.deepEqual(calls(gh.log).at(-2), ['run', 'cancel', '12', '-R', 'me/demo'])
     assert.equal(cancelled.branch, 'main')
+
+    // GitHub's 409 for a run still listed as running falls back to force-cancel; other failures surface.
+    gh.mode('conflict')
+    await runAction(repo, 12, 'cancel')
+    assert.deepEqual(calls(gh.log).at(-2), ['api', '-X', 'POST', 'repos/me/demo/actions/runs/12/force-cancel'])
+    gh.mode('fail')
+    await assert.rejects(runAction(repo, 12, 'cancel'), /HTTP 404/)
+    gh.mode('ok')
 
     // A run listed only under a viewed branch; the remote then moves off GitHub, so the listed repo comes back.
     await readActions([{ path: other, view: 'main' }])
