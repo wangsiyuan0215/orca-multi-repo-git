@@ -17,10 +17,6 @@
 - More space between the date and the action buttons on branch rows.
 - Informational messages (such as "Link copied") now show as a neutral notice instead of a red error.
 
-### Bug Fixes
-
-- Fetch, Pull, Push and Sync no longer fail with "cannot lock ref" when a background fetch is running at the same moment.
-
 ## 1.10.0 — 2026-12-25
 
 ### Features
