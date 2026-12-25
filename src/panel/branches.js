@@ -408,6 +408,18 @@ async function discardAll(repo, files) {
   await run(repo.path, 'scm.discardAll', { path: repo.path, groups: actionGroups(repo, files) })
 }
 
+async function discardFolder(repo, folder, files) {
+  const untracked = files.some((file) => file.group === 'untracked')
+  const changed = files.some((file) => file.group !== 'untracked')
+  const message = untracked && changed
+    ? 'Discard changes and delete untracked files in {0}? This cannot be undone.'
+    : untracked
+      ? 'Delete {0}? This cannot be undone.'
+      : 'Discard changes in {0}? This cannot be undone.'
+  if (!(await askConfirm(t(message, folder), t(untracked && !changed ? 'Delete File' : 'Discard Changes')))) return
+  await run(repo.path, 'scm.discardAll', { path: repo.path, files: files.map((file) => ({ path: file.path, group: file.group })) })
+}
+
 function commitBlocked(repo) {
   const detail = state.details[repo.path]
   return !!(detail?.operation || detail?.files?.some((file) => file.group === 'conflict'))

@@ -426,17 +426,21 @@ function renderTree(box, repo, nodes, depth, group, uniform) {
       render(true)
     })
     row.append(btn)
-    const unstaged = group ? treeFiles(node.children).filter((file) => file.group !== 'staged') : []
-    if (group === 'Staged Changes' || unstaged.length) {
+    if (group) {
+      const files = treeFiles(node.children)
+      const unstaged = files.filter((file) => file.group !== 'staged')
       const rowActions = document.createElement('div')
       rowActions.className = 'row-actions'
-      rowActions.append(
-        group === 'Staged Changes'
-          ? iconBtn(chrome('minus'), t('Unstage {0}', node.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: node.path }))
-          : iconBtn(chrome('plus'), t('Stage {0}', node.path), () =>
-              run(repo.path, 'scm.stageAll', { path: repo.path, files: unstaged.map((file) => file.path) })
-            )
-      )
+      rowActions.append(iconBtn(chrome('undo-2'), t('Discard {0}', node.path), () => discardFolder(repo, node.path, files)))
+      if (group === 'Staged Changes') {
+        rowActions.append(iconBtn(chrome('minus'), t('Unstage {0}', node.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: node.path })))
+      } else if (unstaged.length) {
+        rowActions.append(
+          iconBtn(chrome('plus'), t('Stage {0}', node.path), () =>
+            run(repo.path, 'scm.stageAll', { path: repo.path, files: unstaged.map((file) => file.path) })
+          )
+        )
+      }
       row.append(rowActions)
     }
     box.append(row)

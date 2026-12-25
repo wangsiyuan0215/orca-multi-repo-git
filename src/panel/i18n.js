@@ -152,6 +152,7 @@ const ZH = {
   'Discard all changes? This cannot be undone.': '放弃所有更改？此操作无法撤销。',
   'Delete all untracked files? This cannot be undone.': '删除所有未跟踪文件？此操作无法撤销。',
   'Discard changes and delete untracked files? This cannot be undone.': '撤回改动并删除未跟踪文件？此操作无法撤销。',
+  'Discard changes and delete untracked files in {0}? This cannot be undone.': '撤回 {0} 中的改动并删除其中的未跟踪文件？此操作无法撤销。',
   Cancel: '取消',
   Confirm: '确认',
   OK: '确定',
