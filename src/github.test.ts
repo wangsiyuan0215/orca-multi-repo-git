@@ -232,6 +232,8 @@ test('serves Actions requests for scanned repos only', async () => {
     initRepo(root, 'git@github.com:me/demo.git')
     const gh = fakeGh(root)
     const host = mockHost({
+      // The remote is github.com: no background fetch over the network from a test.
+      storage: { autoFetch: false },
       results: {
         'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
         'workspace.list': {

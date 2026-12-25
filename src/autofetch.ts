@@ -34,11 +34,14 @@ export function startAutoFetch(orca: OrcaWorkerApi, every = AUTO_FETCH_MS): void
   schedule()
 }
 
-export function stopAutoFetch(): void {
+/** Stops the timer; resolves once the round already running is done (a git child still holds its repo directory). */
+export function stopAutoFetch(): Promise<void> | undefined {
   generation++
   if (timer) clearTimeout(timer)
   timer = null
   lastWorkspace = ''
+  again = false
+  return running ?? undefined
 }
 
 /** Fetches the focused workspace's repos; `onlyNew` skips the workspace fetched last (a focus change back to it). */
@@ -81,7 +84,8 @@ async function fetchRepo(orca: OrcaWorkerApi, path: string): Promise<void> {
   // queued behind it must not be in the map (it would wait for the action that waits for it).
   let work!: Promise<unknown>
   await lock(key, () => {
-    work = gitAsync(path, ['fetch', '--prune'], AUTO_FETCH_TIMEOUT_MS)
+    // Never a sign-in window from the background (Git Credential Manager on Windows); a user's own Fetch still may.
+    work = gitAsync(path, ['-c', 'credential.interactive=never', 'fetch', '--prune'], AUTO_FETCH_TIMEOUT_MS)
     fetching.set(key, work)
   })
   try {

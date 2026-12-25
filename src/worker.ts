@@ -43,9 +43,9 @@ import type { ActionOp, FileGroup, GitOp, ScmCommitRange, ScmFile, ScmRepoDetail
 import { refreshStatusBar, startStatusBar, stopStatusBar } from './status-bar'
 import { fail, knownRepos, knownScan, locateWorkspace, lock, requireLocalWorkspace, withRepo } from './workspace'
 
-export function deactivate(): void {
+export function deactivate(): Promise<void> | undefined {
   stopStatusBar()
-  stopAutoFetch()
+  return stopAutoFetch()
 }
 
 /** Per panel: the Actions request still running, aborted when that panel asks again. */
@@ -64,30 +64,30 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   orca.panels.handle('scm.stage', async (input) =>
-    mutate(orca, repoPath(input), () => stageFile(repoPath(input), filePath(input)))
+    mutate(orca, repoPath(input), () => stageFile(repoPath(input), filePath(input)), false)
   )
   orca.panels.handle('scm.unstage', async (input) =>
-    mutate(orca, repoPath(input), () => unstageFile(repoPath(input), filePath(input)))
+    mutate(orca, repoPath(input), () => unstageFile(repoPath(input), filePath(input)), false)
   )
   orca.panels.handle('scm.stageAll', async (input) =>
     mutate(orca, repoPath(input), () => {
       const groups = groupList(input)
       if (groups) stageGroups(repoPath(input), groups)
       else stageFiles(repoPath(input), fileList(input))
-    })
+    }, false)
   )
   orca.panels.handle('scm.discard', async (input) =>
-    mutate(orca, repoPath(input), () => discardFile(repoPath(input), filePath(input), groupOf(input)))
+    mutate(orca, repoPath(input), () => discardFile(repoPath(input), filePath(input), groupOf(input)), false)
   )
   orca.panels.handle('scm.discardAll', async (input) =>
     mutate(orca, repoPath(input), () => {
       const groups = groupList(input)
       if (groups) discardGroups(repoPath(input), groups)
       else discardFiles(repoPath(input), discardList(input))
-    })
+    }, false)
   )
   orca.panels.handle('scm.commit', async (input) =>
-    mutate(orca, repoPath(input), () => commitRepo(repoPath(input), messageOf(input)))
+    mutate(orca, repoPath(input), () => commitRepo(repoPath(input), messageOf(input)), false)
   )
   orca.panels.handle('scm.generate', async (input) => {
     const path = repoPath(input)
@@ -266,11 +266,13 @@ async function snapshot(orca: OrcaWorkerApi, fresh = false): Promise<ScmSnapshot
 
 
 
-async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
+// `refs = false` for index / commit work: it never touches the refs a fetch writes, so it does not wait for one
+// while holding the lock (the poll's `git status` needs that lock too).
+async function mutate(orca: OrcaWorkerApi, path: string, work: () => void, refs = true): Promise<ScmRepoDetail> {
   const workspace = await requireLocalWorkspace(orca)
   const detail = await withRepo(workspace, path, async () => {
     // Inside the lock: a background fetch queued before us is awaited here, one queued after us waits for the lock.
-    await fetchSettled(path)
+    if (refs) await fetchSettled(path)
     work()
     const detail = await viewRepo(path)
     orca.panels.post('scm.changed', { workspaceId: workspace.id })
