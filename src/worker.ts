@@ -4,6 +4,7 @@ import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { fetchSettled, startAutoFetch, stopAutoFetch } from './autofetch'
 import { generateCommitMessage, stopCommitMessage } from './commit-ai'
 import { commandLine } from './exec'
 import {
@@ -44,6 +45,7 @@ import { fail, knownRepos, knownScan, locateWorkspace, lock, requireLocalWorkspa
 
 export function deactivate(): void {
   stopStatusBar()
+  stopAutoFetch()
 }
 
 /** Per panel: the Actions request still running, aborted when that panel asks again. */
@@ -51,6 +53,7 @@ const actionsRuns = new Map<string, AbortController>()
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   await startStatusBar(orca)
+  startAutoFetch(orca)
   orca.panels.handle('scm.snapshot', async (input) => snapshot(orca, prop(input, 'fresh') === true))
   orca.panels.handle('scm.ui', async () => readUi())
 
@@ -103,7 +106,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('scm.push', async (input) =>
     mutate(orca, repoPath(input), () => pushRepo(repoPath(input), field(input, 'branch')))
   )
-  orca.panels.handle('scm.sync', async (input) => mutate(orca, repoPath(input), () => syncRepo(repoPath(input))))
+  orca.panels.handle('scm.sync', async (input) => {
+    let synced = { pulled: 0, pushed: 0 }
+    const detail = await mutate(orca, repoPath(input), () => {
+      synced = syncRepo(repoPath(input))
+    })
+    return { ...detail, synced }
+  })
   orca.panels.handle('scm.op', async (input) => {
     const refs = refsOf(input)
     return mutate(orca, repoPath(input), () =>
@@ -260,6 +269,8 @@ async function snapshot(orca: OrcaWorkerApi, fresh = false): Promise<ScmSnapshot
 async function mutate(orca: OrcaWorkerApi, path: string, work: () => void): Promise<ScmRepoDetail> {
   const workspace = await requireLocalWorkspace(orca)
   const detail = await withRepo(workspace, path, async () => {
+    // Inside the lock: a background fetch queued before us is awaited here, one queued after us waits for the lock.
+    await fetchSettled(path)
     work()
     const detail = await viewRepo(path)
     orca.panels.post('scm.changed', { workspaceId: workspace.id })

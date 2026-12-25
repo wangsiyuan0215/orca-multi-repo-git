@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.11.0 — 2026-12-25
+
+### Features
+
+- Auto fetch: every 3 minutes the repositories of the focused workspace are fetched in the background, so the ↓/↑ counts follow the remotes without clicking anything. Turn it off in the panel's view menu.
+- After Sync, a message tells what it did: how many commits were pulled and pushed, or that the repository is already up to date.
+
+### Improvements
+
+- The Changes header now has one network button: it shows the ↓ / ↑ counts and pulls, pushes or syncs accordingly, with a tooltip stating the number of commits. With nothing to pull or push it shows the sync icon.
+- Repositories header: the Push button only shows when there is something to push or the branch is not published yet. The Checkout button on it (which only re-selected the current branch) is gone.
+- Repositories header: Pull and Push are greyed out during a merge, rebase or while conflicts are unresolved, like the Changes header.
+- Branch rows: a branch that is ahead of its remote now offers Push instead of Fetch; tags and branches without an upstream no longer offer a "Fetch" that actually fetched the whole repository.
+- "Push (force)" on the Outgoing group only shows when the branch has diverged from its remote. In the ⋯ menu, Push is greyed out when there is nothing to push and Push (force) when the branch has no upstream.
+- More space between the date and the action buttons on branch rows.
+- Informational messages (such as "Link copied") now show as a neutral notice instead of a red error.
+
+### Bug Fixes
+
+- Fetch, Pull, Push and Sync no longer fail with "cannot lock ref" when a background fetch is running at the same moment.
+
 ## 1.10.0 — 2026-12-25
 
 ### Features

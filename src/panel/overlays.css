@@ -37,6 +37,9 @@
   margin-top: 2px;
   color: var(--orca-destructive);
 }
+.toast.info .toast-icon {
+  color: var(--scm-ahead);
+}
 .toast-icon svg {
   width: 14px;
   height: 14px;

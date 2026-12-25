@@ -193,6 +193,7 @@ async function loadUi(workspaceId) {
     sortBy: 'path',
     hidden: {}
   }
+  state.autoFetch = (await orca.storage.get(AUTO_FETCH_KEY)) !== false
   if (!workspaceId) return
   const stored = await orca.storage.get(uiKey(workspaceId))
   if (stored && typeof stored === 'object') {
@@ -221,6 +222,15 @@ async function saveUi() {
   const id = state.snapshot?.workspaceId
   if (!id) return
   await orca.storage.set(uiKey(id), state.ui)
+}
+
+// Read by the worker's background fetch (autofetch.ts) before every round.
+const AUTO_FETCH_KEY = 'autoFetch'
+
+async function toggleAutoFetch() {
+  state.autoFetch = !state.autoFetch
+  await orca.storage.set(AUTO_FETCH_KEY, state.autoFetch)
+  render(true)
 }
 
 function uiKey(workspaceId) {
@@ -433,7 +443,7 @@ async function viewActions(repo, item) {
 async function openUrl(url) {
   if (!orca.shell?.openExternal) {
     await copyText(url)
-    showToast(t('Link copied: {0}', url))
+    showToast(t('Link copied: {0}', url), true)
     return
   }
   try {
@@ -497,6 +507,7 @@ async function runRequest(path, name, input, timeoutMs) {
     trackRepoTokens(snapshot)
     state.error = ''
     ok = true
+    if (detail.synced) showToast(syncedText(path, detail.synced), true)
   } catch (error) {
     if (token === refreshSeq) {
       state.error = error.message || String(error)
@@ -523,6 +534,14 @@ async function runRequest(path, name, input, timeoutMs) {
       }
     }
   }
+}
+
+function syncedText(path, { pulled, pushed }) {
+  const name = state.snapshot?.repos.find((repo) => repo.path === path)?.name || path
+  if (pulled && pushed) return t('{0}: pulled {1}, pushed {2} commits.', name, pulled, pushed)
+  if (pulled) return t('{0}: pulled {1} commits.', name, pulled)
+  if (pushed) return t('{0}: pushed {1} commits.', name, pushed)
+  return t('{0} is already up to date.', name)
 }
 
 function typing() {

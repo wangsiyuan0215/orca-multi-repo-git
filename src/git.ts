@@ -344,7 +344,7 @@ function pushRemoteFor(repo: string, branch: string): string {
   return configured || remoteName(repo)
 }
 
-export function syncRepo(repo: string): void {
+export function syncRepo(repo: string): { pulled: number; pushed: number } {
   if (readOperation(repo)) throw new GitError('Finish the current git operation before syncing.')
   const start = readStatus(repo)
   if (start.files.some((file) => file.group === 'conflict')) throw new GitError('Resolve conflicts before syncing.')
@@ -367,7 +367,9 @@ export function syncRepo(repo: string): void {
     }
   }
   if (syncBlocked(repo)) throw new GitError('Resolve conflicts before syncing.')
-  if (readStatus(repo).ahead) git(repo, ['push'], SYNC_STEP_TIMEOUT_MS)
+  const pushed = readStatus(repo).ahead
+  if (pushed) git(repo, ['push'], SYNC_STEP_TIMEOUT_MS)
+  return { pulled: status.behind, pushed }
 }
 
 function syncBlocked(repo: string): boolean {

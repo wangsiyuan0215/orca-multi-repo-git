@@ -105,7 +105,7 @@ function rangeActions(repo, item, range) {
     else if (fastForwardable(item)) add('arrow-down-to-line', t('Pull {0}', item.name), gitOp(repo, 'pullBranch', { ref: item.name }))
   } else {
     add('arrow-up', t('Push {0}', item.name), () => run(path, 'scm.push', { path, branch: item.name }, 120000))
-    if (item.current) {
+    if (item.current && item.behind) {
       add('chevrons-up', t('Push (force)'), gitOp(repo, 'forcePush', {}, t('Force push {0}? Remote commits missing locally will be lost.', item.name)))
     }
   }
@@ -225,8 +225,8 @@ function refRow(repo, item) {
           )
         )
       }
-      if (!item.gone) {
-        const action = refSyncAction(repo, item)
+      const action = !item.gone && refSyncAction(repo, item)
+      if (action) {
         const syncBtn = iconBtn(chrome(action.icon), t(action.label, item.name), action.run)
         syncBtn.classList.add('net')
         actions.append(syncBtn)
@@ -305,8 +305,12 @@ function refSyncAction(repo, item) {
   const current = item.kind === 'local' && item.current
   if (current && item.behind && item.ahead) return { icon: 'refresh-cw', label: 'Sync {0}', run: () => run(path, 'scm.sync', { path }, 120000) }
   if (current && item.behind) return { icon: 'arrow-down-to-line', label: 'Pull {0}', run: () => run(path, 'scm.pull', { path }, 120000) }
-  if (current && item.ahead) return { icon: 'arrow-up', label: 'Push {0}', run: () => run(path, 'scm.push', { path, branch: item.name }, 120000) }
+  const push = { icon: 'arrow-up', label: 'Push {0}', run: () => run(path, 'scm.push', { path, branch: item.name }, 120000) }
+  if (current && item.ahead) return push
   if (fastForwardable(item) && item.behind) return { icon: 'arrow-down-to-line', label: 'Pull {0}', run: gitOp(repo, 'pullBranch', { ref: item.name }) }
+  if (item.kind === 'local' && item.upstream && item.ahead && !item.behind) return push
+  // Fetching is repo-wide: a tag or an untracked branch has nothing of its own to fetch.
+  if (item.kind === 'tag' || (item.kind === 'local' && !item.upstream)) return null
   return { icon: 'cloud-download', label: 'Fetch {0}', run: fetchRef(repo, item) }
 }
 

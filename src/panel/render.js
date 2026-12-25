@@ -220,7 +220,9 @@ function viewSortMenu(snapshot) {
     '-',
     { label: t('Sort by Name'), checked: sort === 'name', action: pick('name') },
     { label: t('Sort by Path'), checked: sort === 'path', action: pick('path') },
-    { label: t('Sort by Status'), checked: sort === 'status', action: pick('status') }
+    { label: t('Sort by Status'), checked: sort === 'status', action: pick('status') },
+    '-',
+    { label: t('Auto Fetch (every 3 min)'), checked: state.autoFetch, action: toggleAutoFetch }
   ]
 }
 
@@ -279,19 +281,15 @@ function repoHead(repo, open, kind) {
       else void openBranchPicker(repo, branch)
     })
     cluster.append(branch)
-    if (repo.ahead || repo.behind) cluster.append(syncBlocked(repo) ? syncCounts(repo) : syncCountBtn(repo))
     head.append(cluster)
   }
   const actions = document.createElement('div')
   actions.className = 'head-actions'
   const primary = primaryKey(repo)
   if (kind === 'c') {
-    const syncBtn = iconBtn(chrome('refresh-cw'), t('Sync {0}', repo.name), () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
-    syncBtn.classList.add('spin')
-    if (primary === 'sync') syncBtn.classList.add('primary')
     const stashBtn = iconBtn(chrome('download'), t('Stash All Changes…'), () => askStash(repo, stashBtn))
     stashBtn.disabled = !repo.dirty || Boolean(repo.error || state.repoErrors[repo.path] || commitBlocked(repo))
-    actions.append(syncBtn, stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refreshRepo(repo.path), true), moreBtn(repo))
+    actions.append(syncBtn(repo), stashBtn, spinBtn(t('Refresh {0}', repo.name), () => refreshRepo(repo.path), true), moreBtn(repo))
   } else if (state.ui.tab === 'remote') {
     // Remote refs only change by fetching; pushing and pulling act on the local branch, not on this list.
     const fetchBtn = iconBtn(chrome('cloud-download'), t('Fetch {0}', repo.name), () => run(repo.path, 'scm.fetch', { path: repo.path }, 120000))
@@ -299,26 +297,25 @@ function repoHead(repo, open, kind) {
     actions.append(fetchBtn)
   } else {
     const behind = repo.behind > 0
-    if (repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
-      actions.append(
-        iconBtn(chrome('forward'), t('Checkout {0}', repo.branch), () =>
-          run(repo.path, 'scm.checkout', { path: repo.path, branch: repo.branch, kind: 'local' })
-        )
-      )
-    }
+    const blocked = syncBlocked(repo)
     const pullBtn = iconBtn(
       chrome(behind ? 'arrow-down-to-line' : 'cloud-download'),
       t(behind ? 'Pull {0}' : 'Fetch {0}', repo.name),
       () => run(repo.path, behind ? 'scm.pull' : 'scm.fetch', { path: repo.path }, 120000)
     )
-    const pushBtn = iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
-      run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
-    )
     pullBtn.classList.add('net')
-    pushBtn.classList.add('net')
+    pullBtn.disabled = blocked
     if (primary === 'pull') pullBtn.classList.add('primary')
-    else if (primary === 'push' || primary === 'publish') pushBtn.classList.add('primary')
-    actions.append(pullBtn, pushBtn)
+    actions.append(pullBtn)
+    if (repo.ahead > 0 || unpublished(repo)) {
+      const pushBtn = iconBtn(chrome('arrow-up'), t('Push {0}', repo.name), () =>
+        run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+      )
+      pushBtn.classList.add('net')
+      pushBtn.disabled = blocked
+      if (primary === 'push' || primary === 'publish') pushBtn.classList.add('primary')
+      actions.append(pushBtn)
+    }
   }
   head.append(actions)
   return head
@@ -326,17 +323,19 @@ function repoHead(repo, open, kind) {
 
 function primaryKey(repo) {
   if (repo.error || state.repoErrors[repo.path]) return ''
-  const detail = state.details[repo.path]
   if (commitBlocked(repo)) return ''
   if (repo.dirty) return 'commit'
   if (repo.behind && repo.ahead) return 'sync'
   if (repo.behind) return 'pull'
   if (repo.ahead) return 'push'
-  if (!repo.upstream && repo.branch && repo.branch !== 'HEAD' && repo.branch !== '?') {
-    const current = detail?.branches?.find((branch) => branch.current)
-    if (current?.pushRemote || (detail?.remotes?.length ?? 0) > 0) return 'publish'
-  }
-  return ''
+  return unpublished(repo) ? 'publish' : ''
+}
+
+function unpublished(repo) {
+  if (repo.upstream || !repo.branch || repo.branch === 'HEAD' || repo.branch === '?') return false
+  const detail = state.details[repo.path]
+  const current = detail?.branches?.find((branch) => branch.current)
+  return Boolean(current?.pushRemote || (detail?.remotes?.length ?? 0) > 0)
 }
 
 const OPERATION_INFO = {

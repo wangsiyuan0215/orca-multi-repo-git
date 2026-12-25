@@ -11,7 +11,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `src/panel/*.css` + `src/panel/*.js`, `ui: "html"`, `whenHidden: "keep"`).
 - **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
-- **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes. The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
+- **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes (`autofetch.ts` runs `git fetch --prune` every 3 min for the focused workspace unless the user turned it off). The GitHub Actions pane runs the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
 - **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin validate`, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; the local macOS pre-push hook runs the same gate before every push and release.
 
 ## Business problem
@@ -47,6 +47,7 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `src/worker.ts`      | Request handlers and input validation                                                              |
 | `src/workspace.ts`   | Focused-workspace resolution, repo-list cache (`knownRepos`), `withRepo` guard, per-repo lock      |
 | `src/status-bar.ts`  | Parent-repo status-bar item (own 4 s timer) and the "Sync Parent Repository" command                 |
+| `src/autofetch.ts`   | Background `git fetch --prune` every 3 min (toggle in the panel's view menu, stored as `autoFetch`); `fetchSettled()` makes user actions wait for a running fetch, called inside the repo lock |
 | `src/git.ts`         | All git operations: status/refs/commits/stash parsing, mutations, `runOp` allowlist, `safeRef`     |
 | `src/exec.ts`        | Child processes: git runner (`gitBin`/`git`/`gitAsync`/`gitOk`, concurrency cap), `GitError`, `findBinary`, `commandLine` (Windows `.cmd`) |
 | `src/scan.ts`        | Repo discovery: `scanRepos` / `findRepos`, bounded in depth and count                              |

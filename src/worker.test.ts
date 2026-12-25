@@ -545,7 +545,7 @@ test('runs file, branch, commit and AI actions through the worker', async () => 
       await worker.request('scm.push', { path: root })
       assert.equal(spawnSync('git', ['--git-dir', bare, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).stdout.trim(), 'add c')
       await worker.request('scm.pull', { path: root })
-      await worker.request('scm.sync', { path: root })
+      assert.deepEqual((await worker.request('scm.sync', { path: root })).synced, { pulled: 0, pushed: 0 })
 
       await worker.request('scm.op', { path: root, op: 'createBranch', ref: 'main', name: 'topic' })
       await worker.request('scm.checkout', { path: root, branch: 'main' })

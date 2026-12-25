@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { fetchSettled } from './autofetch'
 import { readRemoteUrl, summarizeRepos, syncRepo } from './git'
 import { readOrcaSettings } from './icons'
 import type { ScmSnapshot } from './protocol'
@@ -217,6 +218,7 @@ async function syncParentRepo(orca: OrcaWorkerApi): Promise<void> {
   await showStatusLoading(orca)
   try {
     await withRepo(workspace, parent, async () => {
+      await fetchSettled(parent)
       syncRepo(parent)
       orca.panels.post('scm.changed', { workspaceId: workspace.id })
     })

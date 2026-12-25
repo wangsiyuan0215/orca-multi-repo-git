@@ -135,32 +135,31 @@ function syncBlocked(repo) {
   return Boolean(repo.error || state.repoErrors[repo.path] || detail?.operation || detail?.files?.some((file) => file.group === 'conflict'))
 }
 
-function syncCountBtn(repo) {
+// The Changes header's one network button: "5↓" pulls, "2↑" pushes, both counts sync, no counts shows the sync icon.
+function syncBtn(repo) {
+  const mode = repo.behind && !repo.ahead ? 'pull' : repo.ahead && !repo.behind ? 'push' : 'sync'
+  // Same key as the Repositories pane's Pull / Push / Sync buttons, so both spin together.
+  const key = t({ pull: 'Pull {0}', push: 'Push {0}', sync: 'Sync {0}' }[mode], repo.name)
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'sync-count net'
-  if (repo.behind) {
-    const down = document.createElement('span')
-    down.className = 'behind'
-    down.textContent = repo.behind + '↓'
-    button.append(down)
-  }
-  if (repo.ahead) {
-    const up = document.createElement('span')
-    up.className = 'ahead'
-    up.textContent = repo.ahead + '↑'
-    button.append(up)
-  }
-  const both = repo.behind && repo.ahead
-  const tip = both ? t('Sync {0}', repo.name) : repo.behind ? t('Pull {0}', repo.name) : t('Push {0}', repo.name)
-  bindTip(button, tip)
-  // Same key as the header's Sync / Push / Pull buttons, so both spin together.
-  pendingClick(button, tip, () => {
-    if (both) return run(repo.path, 'scm.sync', { path: repo.path }, 120000)
-    if (repo.behind) return run(repo.path, 'scm.pull', { path: repo.path }, 120000)
-    return run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
-  })
+  button.className = 'icon sync-btn ' + { pull: 'net behind', push: 'net ahead', sync: 'spin' }[mode]
+  // The counts say what the click does, so the icon only shows when there is nothing to pull or push.
+  if (repo.behind || repo.ahead) button.append(...syncCounts(repo).childNodes)
+  else button.innerHTML = chrome('refresh-cw')
+  button.disabled = syncBlocked(repo)
+  bindTip(button, syncTip(repo, mode) || key)
+  pendingClick(button, key, () =>
+    run(repo.path, 'scm.' + mode, mode === 'push' ? { path: repo.path, branch: repo.branch } : { path: repo.path }, 120000)
+  )
   return button
+}
+
+function syncTip(repo, mode) {
+  const plural = (n) => (n === 1 ? '' : 's')
+  if (mode === 'pull') return t('Pull {0} ({1} commit' + plural(repo.behind) + ')', repo.name, repo.behind)
+  if (mode === 'push') return t('Push {0} ({1} commit' + plural(repo.ahead) + ')', repo.name, repo.ahead)
+  if (repo.behind && repo.ahead) return t('Sync {0} (pull {1}, push {2} commit' + plural(repo.ahead) + ')', repo.name, repo.behind, repo.ahead)
+  return ''
 }
 
 function syncState(item) {

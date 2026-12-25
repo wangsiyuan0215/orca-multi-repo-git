@@ -682,7 +682,7 @@ test('syncs a diverged branch and stops before push when merge conflicts', async
     const fetched = (await summarizeRepos(root, [root]))[0]
     assert.equal(fetched?.ahead, 1)
     assert.equal(fetched?.behind, 1)
-    syncRepo(root)
+    assert.deepEqual(syncRepo(root), { pulled: 1, pushed: 2 })
     const synced = (await summarizeRepos(root, [root]))[0]
     assert.equal(synced?.ahead, 0)
     assert.equal(synced?.behind, 0)

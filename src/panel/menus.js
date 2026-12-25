@@ -34,8 +34,8 @@ function repoMenu(repo) {
   return [
     { label: t('Fetch'), action: remote('scm.fetch') },
     { label: t('Pull'), action: remote('scm.pull') },
-    { label: t('Push'), action: remote('scm.push', { branch: repo.branch }) },
-    { label: t('Push (force)'), action: gitOp(repo, 'forcePush', {}, t('Force push {0}? Remote commits missing locally will be lost.', repo.branch)) },
+    { label: t('Push'), disabled: Boolean(repo.upstream && !repo.ahead), action: remote('scm.push', { branch: repo.branch }) },
+    { label: t('Push (force)'), disabled: !repo.upstream, action: gitOp(repo, 'forcePush', {}, t('Force push {0}? Remote commits missing locally will be lost.', repo.branch)) },
     { label: t('Sync'), action: remote('scm.sync') },
     { label: t('Checkout to…'), submenu: () => checkoutMenu(repo) },
     '-',

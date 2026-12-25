@@ -4,9 +4,9 @@ const TOAST_MAX = 5
 let toastShown = ''
 
 // Newest toast is appended at the bottom; past TOAST_MAX the oldest (top) one leaves.
-function showToast(message) {
+function showToast(message, info = false) {
   const el = document.createElement('div')
-  el.className = 'toast'
+  el.className = 'toast' + (info ? ' info' : '')
   el.setAttribute('role', 'alert')
   let timer = 0
   let left = TOAST_MS
@@ -62,10 +62,11 @@ function showToast(message) {
   body.append(text, foot)
   const actions = document.createElement('div')
   actions.className = 'toast-actions'
-  actions.append(iconBtn(chrome('copy'), t('Copy error'), () => copyText(message)), iconBtn(chrome('x'), t('Close'), close))
+  if (!info) actions.append(iconBtn(chrome('copy'), t('Copy error'), () => copyText(message)))
+  actions.append(iconBtn(chrome('x'), t('Close'), close))
   const bar = document.createElement('div')
   bar.className = 'toast-bar'
-  el.append(iconSpan('toast-icon', chrome('circle-x')), body, actions, bar)
+  el.append(iconSpan('toast-icon', chrome(info ? 'circle-check' : 'circle-x')), body, actions, bar)
   el.addEventListener('mouseenter', pause)
   el.addEventListener('focusin', pause)
   el.addEventListener('mouseleave', () => queueMicrotask(resume))

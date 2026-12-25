@@ -21,6 +21,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 - **All repos, one panel.** Parent repo, nested child repos and submodules are discovered automatically; new repos appear within 30 seconds. A workspace with one repo still collapses Changes and Repositories.
 - **Changes like Cursor / VS Code.** Staged and unstaged files per repo, tree or list view, stage / unstage / discard, click a changed file to open its diff in the editor.
 - **Commit from anywhere.** Commit box per repo with `⌘↵`, plus Sync, Stash, Refresh and ⋯ on each Changes header. Pull, Fetch and Push stay on the Repositories header.
+- **Auto fetch.** Every 3 minutes the repos of the focused workspace are fetched in the background, so the ahead / behind counts follow the remotes. Turn it off in the panel's view menu.
 - **Status bar sync.** The parent branch stays in the status bar. Hover shows the remote URL and branch; click to fetch, merge a diverged upstream, then push. While it runs the item says Loading… / 加载中….
 - **AI commit messages.** Uses the agent, model and arguments you configured in Orca's Source Control AI settings. Click again to stop.
 - **Repositories pane.** Local branches, remotes, stashes and tags per repo, with ahead/behind counts and upstream tracking.
@@ -50,7 +51,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 | `workspace:write` | Open a clicked file in Orca's editor |
 | `storage:own` | Remember collapsed sections, tabs and view mode per workspace |
 
-The plugin makes no network calls of its own. `git fetch / pull / push` talk only to your repos' own remotes. The GitHub Actions pane runs your own `gh` CLI, with its login, only while the pane is open. No telemetry.
+The plugin makes no network calls of its own. `git fetch / pull / push` talk only to your repos' own remotes (a background `git fetch` every 3 minutes unless you turn Auto fetch off). The GitHub Actions pane runs your own `gh` CLI, with its login, only while the pane is open. No telemetry.
 
 Destructive actions (discard, reset, delete branch or tag, drop stash, force push, cancel a workflow run) always ask for confirmation first.
 
