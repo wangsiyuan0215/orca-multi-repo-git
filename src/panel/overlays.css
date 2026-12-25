@@ -40,6 +40,12 @@
 .toast.info .toast-icon {
   color: var(--scm-ahead);
 }
+.toast.info {
+  border-color: color-mix(in srgb, var(--scm-ahead) 35%, var(--orca-border, var(--orca-input)));
+}
+.toast.info .toast-bar {
+  background: var(--scm-ahead);
+}
 .toast-icon svg {
   width: 14px;
   height: 14px;
