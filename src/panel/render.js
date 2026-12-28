@@ -431,7 +431,13 @@ function renderTree(box, repo, nodes, depth, group, uniform) {
       const unstaged = files.filter((file) => file.group !== 'staged')
       const rowActions = document.createElement('div')
       rowActions.className = 'row-actions'
-      rowActions.append(iconBtn(chrome('undo-2'), t('Discard {0}', node.path), () => discardFolder(repo, node.path, files)))
+      rowActions.append(
+        iconBtn(
+          chrome('undo-2'),
+          t(files.every((file) => discardDeletes(repo.path, file)) ? 'Delete {0}' : 'Discard {0}', node.path),
+          () => discardFolder(repo, node.path, files)
+        )
+      )
       if (group === 'Staged Changes') {
         rowActions.append(iconBtn(chrome('minus'), t('Unstage {0}', node.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: node.path })))
       } else if (unstaged.length) {
@@ -493,9 +499,9 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   if (actions) {
     const rowActions = document.createElement('div')
     rowActions.className = 'row-actions'
-    const untracked = file.group === 'untracked'
+    const deleted = discardDeletes(repo.path, file)
     rowActions.append(
-      iconBtn(chrome('undo-2'), t(untracked ? 'Delete {0}' : 'Discard {0}', file.path), () => discardFile(repo, file))
+      iconBtn(chrome('undo-2'), t(deleted ? 'Delete {0}' : 'Discard {0}', file.path), () => discardFile(repo, file))
     )
     if (file.group === 'staged') {
       rowActions.append(iconBtn(chrome('minus'), t('Unstage {0}', file.path), () => run(repo.path, 'scm.unstage', { path: repo.path, file: file.path })))

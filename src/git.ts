@@ -168,6 +168,7 @@ function assembleRepo(
     refsToken: readRefsToken(path),
     operation: readOperation(path),
     files: status.files,
+    ...(status.unborn ? { unborn: true } : {}),
     remoteUrl: pickRemoteUrl(remoteRaw, status.upstream),
     ...refs,
     stashes
@@ -254,24 +255,25 @@ export function stageGroups(repo: string, groups: ScmFile['group'][]): void {
 }
 
 export function discardFile(repo: string, file: string, group: ScmFile['group']): void {
-  const path = safeRepoFile(repo, file)
-  refuseNestedRepo(repo, path)
-  if (group === 'untracked') {
-    removeUntracked(repo, path)
-    return
-  }
-  if (group === 'staged' || group === 'conflict') {
-    if (hasHead(repo)) git(repo, ['restore', '--source=HEAD', '--staged', '--worktree', '--', path])
-    else git(repo, ['rm', '-f', '--', path])
-    return
-  }
-  git(repo, ['restore', '--worktree', '--', path])
+  refuseNestedRepo(repo, safeRepoFile(repo, file))
+  discardFiles(repo, [{ path: file, group }])
 }
 
 export function discardFiles(repo: string, files: { path: string; group: ScmFile['group'] }[]): void {
   const kept = files.filter((file) => !isNestedRepoPath(repo, file.path))
   if (kept.length === 0) throw new GitError('Nothing to discard.')
-  for (const file of kept) discardFile(repo, file.path, file.group)
+  for (const file of kept) {
+    if (file.group === 'untracked') removeUntracked(repo, safeRepoFile(repo, file.path))
+  }
+  const tracked = (group: ScmFile['group']) =>
+    kept.filter((file) => file.group === group).map((file) => safeRepoFile(repo, file.path))
+  const restored = tracked('changes')
+  const reset = [...tracked('staged'), ...tracked('conflict')]
+  for (let i = 0; i < restored.length; i += 200) git(repo, ['restore', '--worktree', '--', ...restored.slice(i, i + 200)])
+  for (let i = 0; i < reset.length; i += 200) {
+    if (hasHead(repo)) git(repo, ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...reset.slice(i, i + 200)])
+    else git(repo, ['rm', '-f', '--', ...reset.slice(i, i + 200)])
+  }
 }
 
 export function discardGroups(repo: string, groups: ScmFile['group'][]): void {
@@ -608,7 +610,7 @@ export function readCommitFiles(repo: string, hash: string): ScmFile[] {
   return files
 }
 
-type Status = { branch: string; upstream: string | null; ahead: number; behind: number; files: ScmFile[]; token: string }
+type Status = { branch: string; upstream: string | null; ahead: number; behind: number; unborn: boolean; files: ScmFile[]; token: string }
 
 const STATUS_ARGS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']
 
@@ -816,12 +818,13 @@ function parseTrack(track: string): { ahead: number; behind: number } {
 
 function parsePorcelainV2(raw: string): Omit<Status, 'token'> {
   const records = splitZ(raw)
-  const status: Omit<Status, 'token'> = { branch: 'HEAD', upstream: null, ahead: 0, behind: 0, files: [] }
+  const status: Omit<Status, 'token'> = { branch: 'HEAD', upstream: null, ahead: 0, behind: 0, unborn: false, files: [] }
   for (let i = 0; i < records.length; i++) {
     const record = records[i] ?? ''
     if (!record) continue
     if (record.startsWith('# ')) {
       const line = record.slice(2)
+      if (line === 'branch.oid (initial)') status.unborn = true
       if (line.startsWith('branch.head ')) {
         const name = line.slice('branch.head '.length)
         status.branch = name === '(detached)' ? 'HEAD' : name || 'HEAD'

@@ -96,6 +96,8 @@ export type ScmRepoDetail = {
   operation: ScmOperation | null
   files: ScmFile[]
   filesMore?: number
+  /** The repo has no commits yet, so discarding a staged file deletes it. */
+  unborn?: true
   icons?: Record<string, ScmIcon>
   remoteUrl: string
   branches: ScmBranch[]

@@ -386,37 +386,38 @@ async function stageAll(repo, files) {
   await run(repo.path, 'scm.stageAll', { path: repo.path, groups: actionGroups(repo, files) })
 }
 
+// Discarding a file removes it from disk when it is untracked, or staged in a repo that has no commits yet.
+function discardDeletes(repo, file) {
+  return file.group === 'untracked' || (file.group === 'staged' && Boolean(state.details[repo]?.unborn))
+}
+
+async function askDiscard(repo, scope, files, messages) {
+  const deletes = files.some((file) => discardDeletes(repo, file))
+  const changes = files.some((file) => !discardDeletes(repo, file))
+  const message = deletes && changes ? messages[0] : deletes ? messages[1] : messages[2]
+  return askConfirm(t(message, scope), t(deletes && !changes ? 'Delete File' : 'Discard Changes'))
+}
+
 async function discardFile(repo, file) {
-  const untracked = file.group === 'untracked'
-  const ok = await askConfirm(
-    t(untracked ? 'Delete {0}? This cannot be undone.' : 'Discard changes in {0}? This cannot be undone.', file.path),
-    t(untracked ? 'Delete File' : 'Discard Changes')
-  )
+  const ok = await askDiscard(repo.path, file.path, [file], DISCARD_NAMED)
   if (!ok) return
   await run(repo.path, 'scm.discard', { path: repo.path, file: file.path, group: file.group })
 }
 
+const DISCARD_NAMED = [
+  'Discard changes and delete untracked files in {0}? This cannot be undone.',
+  'Delete {0}? This cannot be undone.',
+  'Discard changes in {0}? This cannot be undone.'
+]
+const DISCARD_ALL = ['Discard changes and delete untracked files? This cannot be undone.', 'Delete all untracked files? This cannot be undone.', 'Discard all changes? This cannot be undone.']
+
 async function discardAll(repo, files) {
-  const untracked = files.some((file) => file.group === 'untracked')
-  const changed = files.some((file) => file.group !== 'untracked')
-  const message = untracked && changed
-    ? 'Discard changes and delete untracked files? This cannot be undone.'
-    : untracked
-      ? 'Delete all untracked files? This cannot be undone.'
-      : 'Discard all changes? This cannot be undone.'
-  if (!(await askConfirm(t(message), t(untracked && !changed ? 'Delete File' : 'Discard Changes')))) return
+  if (!(await askDiscard(repo.path, undefined, files, DISCARD_ALL))) return
   await run(repo.path, 'scm.discardAll', { path: repo.path, groups: actionGroups(repo, files) })
 }
 
 async function discardFolder(repo, folder, files) {
-  const untracked = files.some((file) => file.group === 'untracked')
-  const changed = files.some((file) => file.group !== 'untracked')
-  const message = untracked && changed
-    ? 'Discard changes and delete untracked files in {0}? This cannot be undone.'
-    : untracked
-      ? 'Delete {0}? This cannot be undone.'
-      : 'Discard changes in {0}? This cannot be undone.'
-  if (!(await askConfirm(t(message, folder), t(untracked && !changed ? 'Delete File' : 'Discard Changes')))) return
+  if (!(await askDiscard(repo.path, folder, files, DISCARD_NAMED))) return
   await run(repo.path, 'scm.discardAll', { path: repo.path, files: files.map((file) => ({ path: file.path, group: file.group })) })
 }
 

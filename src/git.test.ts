@@ -24,6 +24,7 @@ import {
   runOp,
   runOps,
   discardFile,
+  discardFiles,
   safeRepoFile,
   stageFile,
   stageFiles,
@@ -114,6 +115,50 @@ test('groups untracked files and commits staged work', async () => {
     assert.equal(readRepo(root).files.some((file) => file.path === 'src/deep/new.txt' && file.group === 'untracked'), true)
     discardGroups(root, ['untracked'])
     assert.equal(readRepo(root).files.some((file) => file.path === 'other.txt'), false)
+    assert.equal(asyncDetail.unborn, undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('discards a list of mixed files in one call per group', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-discard-list-'))
+  try {
+    initRepo(root)
+    mkdirSync(join(root, 'src/a/b'), { recursive: true })
+    const paths = Array.from({ length: 205 }, (_, index) => `src/a/b/f${index}.txt`)
+    for (const path of [...paths, 'README.md', 'staged.txt']) writeFileSync(join(root, path), 'base\n')
+    git(root, ['add', '.'])
+    git(root, ['commit', '-m', 'base'])
+    for (const path of [...paths, 'README.md']) writeFileSync(join(root, path), 'changed\n')
+    git(root, ['add', 'staged.txt'])
+    writeFileSync(join(root, 'staged.txt'), 'staged\n')
+    git(root, ['add', 'staged.txt'])
+    writeFileSync(join(root, 'new.txt'), 'new\n')
+    mkdirSync(join(root, 'child'))
+    git(join(root, 'child'), ['init'])
+    const files = readRepo(root).files
+    discardFiles(root, files)
+    assert.equal(readRepo(root).files.length, 0)
+    assert.equal(readFileSync(join(root, 'src/a/b/f204.txt'), 'utf8'), 'base\n')
+    assert.equal(existsSync(join(root, 'new.txt')), false)
+    assert.equal(existsSync(join(root, 'child/.git')), true)
+    assert.throws(() => discardFiles(root, [{ path: 'child/', group: 'untracked' }]), /Nothing to discard/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('discards a list of staged files in a repo with no commits', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-unborn-discard-list-'))
+  try {
+    git(root, ['init', '-b', 'main'])
+    for (const name of ['a.txt', 'b.txt', 'c.txt']) writeFileSync(join(root, name), name + '\n')
+    stageFiles(root, ['a.txt', 'b.txt', 'c.txt'])
+    discardFiles(root, readRepo(root).files)
+    assert.equal(existsSync(join(root, 'a.txt')), false)
+    assert.equal(existsSync(join(root, 'c.txt')), false)
+    assert.equal(readRepo(root).files.length, 0)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -928,6 +973,7 @@ test('discards a staged file in a repo with no commits', () => {
     git(root, ['init', '-b', 'main'])
     writeFileSync(join(root, 'a.txt'), 'a\n')
     stageFile(root, 'a.txt')
+    assert.equal(readRepo(root).unborn, true)
     discardFile(root, 'a.txt', 'staged')
     assert.equal(existsSync(join(root, 'a.txt')), false)
     assert.equal(readRepo(root).files.length, 0)

@@ -65,7 +65,7 @@ function fileMenu(repo, file) {
     { label: t('Open Changes'), action: () => openFile(repo, file.path, file.group) },
     { label: t('Open File'), disabled: file.label === 'D', action: () => openFile(repo, file.path) },
     '-',
-    { label: t(file.group === 'untracked' ? 'Delete File' : 'Discard Changes'), action: () => discardFile(repo, file) },
+    { label: t(discardDeletes(repo.path, file) ? 'Delete File' : 'Discard Changes'), action: () => discardFile(repo, file) },
     file.group === 'staged'
       ? { label: t('Unstage Changes'), action: () => run(repo.path, 'scm.unstage', input) }
       : { label: t('Stage Changes'), action: () => run(repo.path, 'scm.stage', input) },
