@@ -472,6 +472,16 @@ function dragPath(row, repo, path) {
   row.addEventListener('dragstart', (event) => {
     event.dataTransfer.setData('text/plain', rel)
     event.dataTransfer.effectAllowed = 'copy'
+    // A content-sized copy of the icon and name: the row's own box also catches the tree guides and the row actions.
+    const label = row.firstElementChild
+    const preview = document.createElement('div')
+    preview.className = 'drag-preview'
+    preview.append(...[...label.childNodes].map((node) => node.cloneNode(true)))
+    document.body.append(preview)
+    setTimeout(() => preview.remove())
+    const box = label.getBoundingClientRect()
+    const x = Math.min(Math.max(event.clientX - box.left + 6, 0), preview.offsetWidth)
+    event.dataTransfer.setDragImage(preview, x, event.clientY - box.top)
     hideTip()
   })
 }
