@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.12.0 — 2026-12-28
+
+### Features
+
+- Changes groups: folder rows now have buttons to stage or unstage the whole folder and to discard all its changes (asks first).
+- Changes group headers now have an Expand All / Collapse All button for their folders in tree view.
+
+### Bug Fixes
+
+- Unstaging a folder in a repository with no commits yet failed; it now works.
+- In a repository with no commits yet, discarding a staged file or folder now warns that the file will be deleted instead of saying it will discard changes.
+
+### Improvements
+
+- Discarding a folder with many files no longer freezes the panel while it runs: the files are discarded in batches.
+- Success messages now have a green border and progress bar.
+
 ## 1.11.0 — 2026-12-25
 
 ### Features
