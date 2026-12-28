@@ -428,6 +428,7 @@ function renderTree(box, repo, nodes, depth, group, uniform) {
     row.append(btn)
     if (group) {
       const files = treeFiles(node.children)
+      if (files.some((file) => file.label !== 'D')) dragPath(row, repo, node.path + '/')
       const unstaged = files.filter((file) => file.group !== 'staged')
       const rowActions = document.createElement('div')
       rowActions.className = 'row-actions'
@@ -464,6 +465,17 @@ function renderTree(box, repo, nodes, depth, group, uniform) {
   }
 }
 
+// shortcut: Orca's chat only takes file references from its own views, so this drags the workspace-relative path as plain text; switch once the plugin API offers file drags
+function dragPath(row, repo, path) {
+  const rel = repo.rel === '.' ? path : repo.rel.replaceAll('\\', '/') + '/' + path
+  row.draggable = true
+  row.addEventListener('dragstart', (event) => {
+    event.dataTransfer.setData('text/plain', rel)
+    event.dataTransfer.effectAllowed = 'copy'
+    hideTip()
+  })
+}
+
 function treeFiles(nodes) {
   return nodes.flatMap((node) => (node.kind === 'file' ? [node.file] : treeFiles(node.children)))
 }
@@ -497,6 +509,7 @@ function fileRow(repo, file, depth, actions, tree, uniform) {
   status.textContent = file.label
   row.append(open, status)
   if (actions) {
+    if (file.label !== 'D') dragPath(row, repo, file.path)
     const rowActions = document.createElement('div')
     rowActions.className = 'row-actions'
     const deleted = discardDeletes(repo.path, file)
