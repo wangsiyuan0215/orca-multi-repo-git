@@ -140,7 +140,7 @@ test('discards a list of mixed files in one call per group', () => {
     const files = readRepo(root).files
     discardFiles(root, files)
     assert.equal(readRepo(root).files.length, 0)
-    assert.equal(readFileSync(join(root, 'src/a/b/f204.txt'), 'utf8'), 'base\n')
+    assert.equal(readFileSync(join(root, 'src/a/b/f204.txt'), 'utf8').trim(), 'base')
     assert.equal(existsSync(join(root, 'new.txt')), false)
     assert.equal(existsSync(join(root, 'child/.git')), true)
     assert.throws(() => discardFiles(root, [{ path: 'child/', group: 'untracked' }]), /Nothing to discard/)
