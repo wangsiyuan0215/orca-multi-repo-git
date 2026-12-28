@@ -35,6 +35,9 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
+# Git exports GIT_DIR to hooks in linked worktrees; left set, the tests' throwaway repos would write into this one.
+unset $(git rev-parse --local-env-vars)
+
 COV="$(mktemp -d "${TMPDIR:-/tmp}/orca-pre-push-XXXXXX")"
 trap 'rm -rf "$COV"' EXIT
 export NODE_V8_COVERAGE="$COV"
