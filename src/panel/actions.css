@@ -48,9 +48,25 @@
   color: var(--scm-running);
   background: color-mix(in srgb, var(--scm-running) 16%, transparent);
 }
-.pane.actions .commit-body::before {
+.pane.actions .branch-body::before {
   left: calc(var(--indent) + var(--step) + 8px);
 }
+.pane.actions .repo-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) + 20px);
+}
+.pane.actions .branch-body > .empty {
+  padding-top: 0;
+  padding-left: calc(var(--indent) + var(--step) + 40px);
+  color: color-mix(in srgb, var(--orca-muted-foreground) 65%, transparent);
+  font-style: italic;
+}
 .pane.actions .commit-body > .empty {
-  padding-left: calc(var(--indent) + var(--step) * 2 + 20px);
+  padding-left: calc(var(--indent) + var(--step) * 3 + 20px);
+}
+.action-branch.current .name {
+  font-weight: 600;
+}
+.action-branch .run-icon {
+  margin-left: 6px;
+  margin-right: 0;
 }

@@ -1,19 +1,37 @@
 // render() and the panes: Changes, repo headers, commit box, file lists and trees.
+const renderJson = new WeakMap()
+function objectJson(value) {
+  if (!value || typeof value !== 'object') return JSON.stringify(value)
+  let json = renderJson.get(value)
+  if (json === undefined) {
+    json = JSON.stringify(value)
+    renderJson.set(value, json)
+  }
+  return json
+}
+function mapJson(map) {
+  let out = ''
+  for (const key of Object.keys(map).sort()) out += key + '=' + objectJson(map[key]) + '\n'
+  return out
+}
+function renderSignature() {
+  return [
+    Math.floor(Date.now() / 60000),
+    JSON.stringify(state.snapshot),
+    mapJson(state.details),
+    mapJson(state.commits),
+    mapJson(state.files),
+    mapJson(state.jobs),
+    JSON.stringify(state.repoErrors),
+    state.error,
+    objectJson(state.actions),
+    state.actionsError,
+    JSON.stringify(state.runPending)
+  ].join('\n')
+}
 function render(force) {
   if (!force && typing()) return
-  const data = JSON.stringify([
-    Math.floor(Date.now() / 60000),
-    state.snapshot,
-    state.details,
-    state.commits,
-    state.files,
-    state.error,
-    state.repoErrors,
-    state.actions,
-    state.actionsError,
-    state.jobs,
-    state.runPending
-  ])
+  const data = renderSignature()
   if (!force && data === renderedData) return
   renderedData = data
   if (force) queueMicrotask(() => (state.toggled = null))

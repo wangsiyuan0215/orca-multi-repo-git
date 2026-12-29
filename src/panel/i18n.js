@@ -219,7 +219,7 @@ const ZH = {
   'Run gh auth login to sign in to GitHub.': '请运行 gh auth login 登录 GitHub。',
   'No GitHub repositories in this workspace.': '此工作区中没有 GitHub 仓库。',
   'No branch is checked out.': '当前没有签出分支。',
-  'No workflow runs on {0}': '{0} 上没有 workflow 运行',
+  'No Actions configured on {0}': '{0} 上没有配置 Actions',
   'Loading runs…': '正在加载运行…',
   'Loading jobs…': '正在加载 job…',
   'No jobs': '没有 job',

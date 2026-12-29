@@ -1,10 +1,22 @@
-// GitHub Actions pane: runs, jobs and their menu.
+// GitHub Actions pane: repos, branches, runs, jobs and their menu.
 const RUN_ICONS = { passed: 'circle-check', failed: 'circle-x', running: 'loader-circle', cancelled: 'circle-slash', idle: 'circle' }
 
 function actionsBadges() {
   const repos = state.actions?.repos || []
-  const failed = repos.filter((repo) => repo.runs[0]?.state === 'failed').length
-  const running = repos.reduce((sum, repo) => sum + repo.runs.filter((run) => run.state === 'running').length, 0)
+  let failed = 0
+  let running = 0
+  const counted = new Set()
+  for (const repo of repos) {
+    for (const branch of repo.branches) {
+      if (branch.runs[0]?.state === 'failed') failed++
+      for (const run of branch.runs) {
+        const key = repo.path + '|' + run.id
+        if (run.state !== 'running' || counted.has(key)) continue
+        counted.add(key)
+        running++
+      }
+    }
+  }
   const out = []
   for (const [count, kind, label] of [[failed, 'failed', '{0} failed'], [running, 'running', '{0} running']]) {
     if (!count) continue
@@ -60,7 +72,7 @@ function actionsRepo(repo, item) {
   name.textContent = repo.name
   const where = document.createElement('span')
   where.className = 'dir'
-  where.textContent = item.slug + ' · ' + (item.branch || '?')
+  where.textContent = item.slug
   toggleBtn.append(twist(open, key), iconSpan('repo-icon', chrome('folder-git-2')), name, where)
   toggleBtn.addEventListener('click', () => toggle('a', repo.path))
   head.append(toggleBtn)
@@ -85,9 +97,69 @@ function actionsRepo(repo, item) {
   body.className = 'repo-body'
   enter(body, key)
   if (item.error) body.append(empty(t(item.error)))
-  else if (!item.branch) body.append(empty(t('No branch is checked out.')))
-  else if (!item.runs.length) body.append(empty(t('No workflow runs on {0}', item.branch)))
-  for (const run of item.runs) body.append(runBlock(item, run))
+  if (!item.branches.length) {
+    if (!item.error) body.append(empty(t('No branches yet')))
+  } else {
+    for (const branch of item.branches) body.append(branchBlock(repo, item, branch))
+  }
+  wrap.append(body)
+  return wrap
+}
+
+function branchKey(repo, branch) {
+  return repo.path + '|' + branch.name
+}
+
+function branchOpen(repo, branch) {
+  const stored = state.ui.open['ab:' + branchKey(repo, branch)]
+  if (stored !== undefined) return stored === true
+  return branch.current && branch.runs.length > 0
+}
+
+function branchBlock(repo, item, branch) {
+  const wrap = document.createElement('div')
+  wrap.className = 'branch-block'
+  const key = branchKey(repo, branch)
+  const stateKey = 'ab:' + key
+  const hasRuns = branch.runs.length > 0
+  const open = branchOpen(repo, branch)
+  const row = document.createElement('div')
+  row.className = 'ref action-branch' + (branch.current ? ' current' : '')
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'grow'
+  toggleBtn.setAttribute('aria-expanded', String(open))
+  toggleBtn.title = hasRuns ? branch.name : t('No Actions configured on {0}', branch.name)
+  toggleBtn.append(twist(open, stateKey))
+  toggleBtn.append(iconSpan('branch-icon', chrome('git-branch')))
+  const name = document.createElement('span')
+  name.className = 'name'
+  name.textContent = branch.name + (branch.current && repo.dirty ? '*' : '')
+  toggleBtn.append(name)
+  if (hasRuns) toggleBtn.append(runIcon(branch.runs[0].state))
+  toggleBtn.addEventListener('click', async () => {
+    state.ui.open[stateKey] = !open
+    state.toggled = stateKey
+    await saveUi()
+    render(true)
+  })
+  row.append(toggleBtn)
+  if (branch.current) {
+    const mark = iconSpan('current-mark', chrome('circle-target'))
+    mark.removeAttribute('aria-hidden')
+    mark.setAttribute('role', 'img')
+    mark.setAttribute('aria-label', t('Current branch'))
+    bindTip(mark, t('Current branch'))
+    row.append(mark)
+  }
+  wrap.append(row)
+  if (!open) return wrap
+  const body = document.createElement('div')
+  body.className = 'branch-body'
+  enter(body, stateKey)
+  if (hasRuns) for (const run of branch.runs) body.append(runBlock(item, run))
+  else body.append(empty(t('No Actions configured on {0}', branch.name)))
   wrap.append(body)
   return wrap
 }
@@ -100,7 +172,7 @@ function runBlock(item, run) {
   const pending = state.runPending[key]
   const row = document.createElement('div')
   row.className = 'commit run ' + (pending ? 'running' : run.state)
-  row.style.paddingLeft = 'calc(var(--indent) + var(--step))'
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2)'
   selectable(row, 'j:' + key)
   row.addEventListener('contextmenu', (event) => openContextMenu(event, row, runMenu(item, run)))
   // Fetch jobs while the pointer rests on the row, so a click usually opens with them already here.
@@ -161,7 +233,7 @@ function runBlock(item, run) {
 function jobRow(job) {
   const row = document.createElement('div')
   row.className = 'commit job ' + job.state
-  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 2 + 20px)'
+  row.style.paddingLeft = 'calc(var(--indent) + var(--step) * 3 + 20px)'
   const button = document.createElement('button')
   button.type = 'button'
   button.className = 'grow'
@@ -232,7 +304,9 @@ function actionsExpanded(snapshot) {
     repos.length > 0 &&
     repos.every(
       ({ repo, item }) =>
-        state.ui.open['a:' + repo.path] !== false && item.runs.every((run) => isOpen('j', repo.path + '|' + run.id))
+        state.ui.open['a:' + repo.path] !== false &&
+        item.branches.every((branch) => branchOpen(repo, branch)) &&
+        item.branches.every((branch) => branch.runs.every((run) => isOpen('j', repo.path + '|' + run.id)))
     )
   )
 }
@@ -243,10 +317,13 @@ async function setActionsExpanded(snapshot, open) {
   const keys = []
   for (const { repo, item } of targets) {
     state.ui.open['a:' + repo.path] = open
-    for (const run of item.runs) {
-      const key = repo.path + '|' + run.id
-      state.ui.open['j:' + key] = open
-      if (open) keys.push(key)
+    for (const branch of item.branches) {
+      state.ui.open['ab:' + branchKey(repo, branch)] = open
+      for (const run of branch.runs) {
+        const key = repo.path + '|' + run.id
+        state.ui.open['j:' + key] = open
+        if (open) keys.push(key)
+      }
     }
   }
   render(true)

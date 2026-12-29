@@ -68,7 +68,7 @@ async function doRefresh(force, token) {
   setBusy(true, force)
   let chromeChanged = false
   try {
-    if (!state.uiChrome || force || Date.now() - uiChromeAt > 2000) {
+    if (!state.uiChrome || force || Date.now() - uiChromeAt > 5000) {
       const uiChrome = await orca.plugin.request('scm.ui')
       if (token !== refreshSeq) return
       chromeChanged = JSON.stringify(uiChrome) !== JSON.stringify(state.uiChrome)
@@ -373,7 +373,7 @@ function scheduleActions() {
   }, ACTIONS_POLL_MS)
 }
 
-async function loadActions(fresh) {
+async function loadActions(fresh, paths) {
   actionsAbort?.abort()
   actionsAbort = null
   const seq = ++actionsSeq
@@ -381,13 +381,21 @@ async function loadActions(fresh) {
   actionsAbort = new AbortController()
   try {
     const signal = actionsAbort.signal
-    const actions = await paneLoading('actions', () =>
-      orca.plugin.request('scm.actions', { views: state.ui.actionsBranch, fresh }, { timeoutMs: 90000, signal })
-    )
+    const input = { views: state.ui.actionsBranch, fresh, ...(paths ? { paths } : {}) }
+    const actions = await paneLoading('actions', () => orca.plugin.request('scm.actions', input, { timeoutMs: 90000, signal }))
     if (seq !== actionsSeq) return
-    state.actions = actions
+    if (paths && state.actions) {
+      const updated = new Map(actions.repos.map((item) => [item.path, item]))
+      state.actions = {
+        ...state.actions,
+        gh: actions.gh,
+        repos: state.actions.repos.map((repo) => updated.get(repo.path) || repo)
+      }
+    } else state.actions = actions
     state.actionsError = ''
-    const listed = new Set(actions.repos.flatMap((repo) => repo.runs.map((run) => repo.path + '|' + run.id)))
+    const listed = new Set(
+      actions.repos.flatMap((repo) => repo.branches.flatMap((branch) => branch.runs.map((run) => repo.path + '|' + run.id)))
+    )
     await paneLoading('actions', () =>
       Promise.all(
         Object.keys(state.ui.open)
@@ -422,19 +430,21 @@ function actionOp(item, run, op) {
     render(true)
     // GitHub takes a moment to queue the run again; look once more before dropping the spinner.
     await new Promise((resolve) => setTimeout(resolve, 5000))
-    await loadActions(true)
+    await loadActions(true, [item.path])
     delete state.runPending[key]
     render(true)
   })
 }
 
 async function viewActions(repo, item) {
-  const view = item.kind === 'local' && item.current ? '' : item.name
+  const remote = item.kind === 'remote'
   state.ui.actionsBranch = { ...state.ui.actionsBranch }
-  if (view) state.ui.actionsBranch[repo.path] = view
+  if (remote) state.ui.actionsBranch[repo.path] = item.name
   else delete state.ui.actionsBranch[repo.path]
   state.ui.actions = true
   state.ui.open['a:' + repo.path] = true
+  const branch = item.kind === 'local' ? item.name : item.name.slice(item.name.indexOf('/') + 1)
+  state.ui.open['ab:' + repo.path + '|' + branch] = true
   await saveUi()
   render(true)
   startActions()

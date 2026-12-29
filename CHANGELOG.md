@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.15.0 — 2026-12-29
+
+### Features
+
+- GitHub Actions pane now shows a branch level under each repository: every local branch is listed, branches with workflow runs expand to show them, and branches without Actions expand to show a hint.
+- The current branch is marked at the right end of its row in both Repositories and GitHub Actions.
+
+### Improvements
+
+- GitHub Actions loads all branches of a repository in one query instead of one query per branch, and re-running or cancelling a run refreshes only that repository.
+- The panel refreshes with less work: unchanged data is reused and icon assets are cached.
+- The current-branch marker is lighter and less prominent.
+
 ## 1.14.0 — 2026-12-29
 
 ### Features

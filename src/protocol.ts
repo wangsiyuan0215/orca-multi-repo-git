@@ -174,12 +174,19 @@ export type ActionJob = {
   url: string
 }
 
+export type ActionBranch = {
+  name: string
+  current: boolean
+  /** `owner/name` on github.com for the branch's remote. */
+  slug: string
+  runs: ActionRun[]
+}
+
 export type RepoActions = {
   path: string
   /** `owner/name` on github.com. */
   slug: string
-  branch: string
-  runs: ActionRun[]
+  branches: ActionBranch[]
   error?: string
 }
 
@@ -220,8 +227,8 @@ declare module 'orca' {
     /** Shows the file in Finder / File Explorer; Linux opens its folder. */
     'scm.reveal': { input: { path: string; file: string }; output: { revealed: true } }
     'scm.copy': { input: { text: string }; output: { copied: true } }
-    /** `views`: repo path → branch (local, or remote like `origin/x`) to show instead of the checked-out one. */
-    'scm.actions': { input: { views?: Record<string, string>; fresh?: boolean }; output: ActionsSnapshot }
+    /** `views`: repo path → branch (local, or remote like `origin/x`) to add/select. `paths`: refresh only these repos. */
+    'scm.actions': { input: { views?: Record<string, string>; fresh?: boolean; paths?: string[] }; output: ActionsSnapshot }
     'scm.actionJobs': { input: { path: string; runId: number }; output: { jobs: ActionJob[] } }
     'scm.actionOp': { input: { path: string; runId: number; op: ActionOp }; output: RepoActions }
   }

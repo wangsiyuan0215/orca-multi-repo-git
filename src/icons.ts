@@ -23,8 +23,10 @@ export function lucideSvg(name: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`
 }
 
+let chromeCache: Record<string, string> | null = null
+
 export function chromeIcons(): Record<string, string> {
-  return Object.fromEntries(
+  return (chromeCache ||= Object.fromEntries(
     [
       'chevron-right',
       'chevron-down',
@@ -73,7 +75,7 @@ export function chromeIcons(): Record<string, string> {
       'x',
       'copy'
     ].map((name) => [name, lucideSvg(name)])
-  )
+  ))
 }
 
 const SETTINGS_TTL_MS = 2_000

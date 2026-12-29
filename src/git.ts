@@ -9,7 +9,7 @@ import type { GitOp, ScmBranch, ScmCommit, ScmCommitInfo, ScmCommitPage, ScmComm
 
 const PULL_TIMEOUT_MS = 110_000
 const SYNC_STEP_TIMEOUT_MS = 35_000
-const SUMMARY_CONCURRENCY = 8
+const SUMMARY_CONCURRENCY = 16
 export const FILES_LIMIT = 2000
 const REF_FORMAT = [
   'for-each-ref',
@@ -179,16 +179,45 @@ export async function readRemoteUrl(path: string, upstream: string | null): Prom
   return pickRemoteUrl(await gitAllowDiffAsync(path, ['remote', '-v']), upstream)
 }
 
-/** The checked-out branch, or `view` (local, or remote like `origin/x`), as named on its remote, plus that remote's URL. */
-export async function readBranchRemote(path: string, view?: string): Promise<{ branch: string; remoteUrl: string }> {
+export type ActionBranchRef = {
+  name: string
+  current: boolean
+  /** Branch name on the remote (differs from `name` when a local branch tracks a differently named upstream). */
+  target: string
+  remoteUrl: string
+}
+
+/** All local branches with their remote URL, plus `view` (local, or remote-tracking like `origin/x`) when it is not local. */
+export async function readActionBranches(path: string, view?: string): Promise<{ branches: ActionBranchRef[]; remoteUrl: string }> {
   if (view) safeRef(view)
-  const name = view || (await gitAllowDiffAsync(path, ['symbolic-ref', '--short', '-q', 'HEAD'])).trim()
-  if (!name) return { branch: '', remoteUrl: await readRemoteUrl(path, null) }
-  const listed = await gitAllowDiffAsync(path, ['for-each-ref', '--format=%(refname)%09%(upstream:short)', 'refs/heads/' + name, 'refs/remotes/' + name])
-  const rows = new Map(listed.split('\n').map((line) => [line.split('\t')[0], line.split('\t')[1] ?? ''] as const))
-  const upstream = rows.get('refs/heads/' + name) ?? (rows.has('refs/remotes/' + name) ? name : '')
-  const branch = upstream.includes('/') ? upstream.slice(upstream.indexOf('/') + 1) : name
-  return { branch, remoteUrl: await readRemoteUrl(path, upstream || null) }
+  const [refsRaw, remoteRaw] = await Promise.all([
+    gitAllowDiffAsync(path, ['for-each-ref', '--format=%(refname)%09%(HEAD)%09%(upstream:remotename)%09%(upstream:remoteref)', 'refs/heads']),
+    gitAllowDiffAsync(path, ['remote', '-v'])
+  ])
+  const remotes = new Map<string, string>()
+  for (const line of remoteRaw.split('\n')) {
+    const match = /^(\S+)\s+(\S+)\s+\(fetch\)$/.exec(line)
+    if (match?.[1] && match[2] && !remotes.has(match[1])) remotes.set(match[1], match[2])
+  }
+  const fallback = remotes.get('origin') || remotes.values().next().value || ''
+  const branches: ActionBranchRef[] = []
+  for (const line of refsRaw.split('\n')) {
+    if (!line) continue
+    const [ref = '', head, remote = '', remoteRef = ''] = line.split('\t')
+    if (!ref.startsWith('refs/heads/')) continue
+    const name = ref.slice(11)
+    const target = remoteRef.startsWith('refs/heads/') ? remoteRef.slice(11) : name
+    branches.push({ name, current: head === '*', target, remoteUrl: (remote && remotes.get(remote)) || fallback })
+  }
+  if (view && !branches.some((branch) => branch.name === view)) {
+    const remote = [...remotes.keys()].sort((a, b) => b.length - a.length).find((name) => view.startsWith(name + '/'))
+    const target = remote ? view.slice(remote.length + 1) : view
+    if (!branches.some((branch) => branch.name === target)) {
+      branches.push({ name: target, current: false, target, remoteUrl: (remote && remotes.get(remote)) || fallback })
+    }
+  }
+  branches.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name))
+  return { branches, remoteUrl: fallback }
 }
 
 function pickRemoteUrl(listed: string, upstream: string | null): string {

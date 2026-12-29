@@ -164,8 +164,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const workspace = await requireLocalWorkspace(orca)
       const views = viewsOf(input)
+      const only = pathsOf(input)
       const fresh = prop(input, 'fresh') === true
-      return await readActions(knownRepos(workspace.path).map((path) => ({ path, view: views[path] })), fresh, AbortSignal.any([signal, run.signal]))
+      const paths = knownRepos(workspace.path).filter((path) => !only || only.includes(path))
+      return await readActions(paths.map((path) => ({ path, view: views[path] })), fresh, AbortSignal.any([signal, run.signal]))
     } finally {
       if (actionsRuns.get(panel.id) === run) actionsRuns.delete(panel.id)
     }
@@ -446,6 +448,13 @@ function viewsOf(input: unknown): Record<string, string | undefined> {
   const views = prop(input, 'views')
   if (!views || typeof views !== 'object') return {}
   return Object.fromEntries(Object.entries(views).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1] !== ''))
+}
+
+function pathsOf(input: unknown): string[] | null {
+  const paths = prop(input, 'paths')
+  if (paths === undefined) return null
+  if (!Array.isArray(paths) || paths.some((item) => typeof item !== 'string')) throw fail('invalid_params', 'Invalid repository list.')
+  return paths as string[]
 }
 
 function runIdOf(input: unknown): number {

@@ -513,7 +513,8 @@
 .folder-body,
 .ref-body,
 .range-body,
-.commit-body {
+.commit-body,
+.branch-body {
   position: relative;
 }
 .pane.open:hover .repo-body::before,
@@ -521,7 +522,8 @@
 .pane.open:hover .folder-body::before,
 .pane.open:hover .ref-body::before,
 .pane.open:hover .range-body::before,
-.pane.open:hover .commit-body::before {
+.pane.open:hover .commit-body::before,
+.pane.open:hover .branch-body::before {
   content: '';
   position: absolute;
   top: 0;

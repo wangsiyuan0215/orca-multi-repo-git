@@ -66,6 +66,7 @@
   height: 22px;
   margin-right: 2px;
   color: var(--orca-muted-foreground);
+  opacity: 0.5;
 }
 .current-mark svg {
   width: 14px;

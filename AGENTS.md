@@ -21,7 +21,7 @@ Orca's built-in Source Control covers one repo. Workspaces here hold a parent re
 1. Every repo's changes, commit box, and Cursor-order actions (sync, pull, commit, refresh, ⋯ more)
 2. A Repositories pane with local / remote / stash / tag tabs, commit history (paged), and per-commit files
 3. GitLens-style right-click menus on repos and branches for the git operations that make sense locally
-4. A GitHub Actions pane (collapsed by default): latest workflow runs of each repo's branch, jobs, re-run / cancel
+4. A GitHub Actions pane (collapsed by default): every branch of each repo, its latest workflow runs, jobs, re-run / cancel
 5. Theme (light/dark) and language (zh / en) that follow Orca
 
 ## Architecture (one sentence)
@@ -69,7 +69,7 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 
 | Request              | What it does                                                                 |
 | -------------------- | ---------------------------------------------------------------------------- |
-| `scm.snapshot`       | Focused workspace + one `git status` summary per repo (parallel, 8 lanes)     |
+| `scm.snapshot`       | Focused workspace + one `git status` summary per repo (parallel, 16 lanes)    |
 | `scm.ui`             | Chrome icons, view mode, AI toggle, folder/file icons                        |
 | `scm.repo`           | Files (status), branches/remotes/tags (one `for-each-ref`), stashes          |
 | `scm.commits`        | `{ commits, more }`, 10 per page (`COMMIT_PAGE`), `skip` for "Load more"; `range: incoming/outgoing` = commits vs `@{upstream}` |
@@ -81,7 +81,7 @@ The panel polls the worker every 4 s → `worker.ts` resolves the focused local 
 | `scm.generate`       | AI commit message with Orca's configured agent, model and agentArgs         |
 | `scm.generateStop`   | Kills the running commit-message agent for that repo                         |
 | `scm.open`           | Opens a Changes file's native diff via the Orca CLI, otherwise `editor.open`; with `hash`, writes that commit's/stash's copy to `<git dir>/orca-multi-repo-git/<sha>/` (pruned after 24 h) and opens it, since `editor.open` refuses paths outside the workspace |
-| `scm.actions`        | Per GitHub repo: last 10 runs of the checked-out branch, or the one picked via "View Actions" (`views`); `fresh` skips the 30 s cache |
+| `scm.actions`        | Per GitHub repo: all local branches (plus a remote branch picked via "View Actions" in `views`), each with its last 10 runs from one repo-wide `gh run list` grouped by `headBranch`; `fresh` skips the 30 s cache, `paths` refreshes only those repos |
 | `scm.actionJobs`     | `gh run view --json jobs` for a run `scm.actions` listed                      |
 | `scm.actionOp`       | `rerunFailed` / `rerun` / `cancel` on a listed run whose state allows it       |
 
@@ -94,9 +94,10 @@ Baseline one poll (15 repos expanded, 40 dirty files each, + one commit list): *
 - **Never spawn `/usr/bin/git` directly.** On macOS it is an xcrun shim (~32 ms per spawn vs ~3 ms). `gitBin()` resolves the real binary once via `git --exec-path` (macOS only; Windows and Linux use the PATH `git`); route every git call through `git()` / `gitAsync()` / `gitOk()`.
 - **Requests must not build a snapshot.** `requireLocalWorkspace` only resolves the workspace; `withRepo` checks against `knownRepos()` (30 s TTL, forced re-walk only when a path is unknown).
 - One `git status` per repo for summaries (upstream comes from the `-b` header); one `for-each-ref` for all refs. Do not add per-repo git calls to the poll path without measuring.
-- Icons are cached by basename; settings re-read at most every 2 s.
-- The panel skips `render()` when the JSON of its data is unchanged (minute bucket included so relative times refresh), and otherwise patches the DOM instead of replacing it, so unchanged rows are not repainted.
+- Icons are cached by basename and chrome SVGs once; settings re-read at most every 2 s.
+- The panel skips `render()` when its data signature is unchanged (minute bucket included so relative times refresh; unchanged detail/commit/file/action objects reuse their cached JSON), and otherwise patches the DOM instead of replacing it, so unchanged rows are not repainted.
 - A ref change keeps the loaded commits and files on screen and reloads them in the background; never clear a cache that is on screen (it blanks the list for a frame).
+- GitHub Actions: one `gh run list` per GitHub slug per repo (grouped by `headBranch`, limit scaled by branch count, 16 lanes), never one per branch; collapsed branches do not build run rows; a re-run/cancel refreshes only that repo (`paths`).
 
 To re-measure: temporarily add a `src/zz-bench.test.ts` that builds a synthetic workspace and times `scm.snapshot` + `scm.repo` per repo through `mountWorker`; delete it afterwards (it adds ~40 s to `orca plugin test`).
 
@@ -235,7 +236,7 @@ Every feature must account for platform differences at both the **host** level a
 | Theme colours / hover / motion         | `:root` variables in `src/panel/base.css`; keyframes and transitions in `src/panel/motion.css` |
 | File icons                             | `src/icons.ts`; tables in `src/icon-data.ts`                           |
 | AI commit message                      | `src/commit-ai.ts`                                                     |
-| GitHub Actions pane                    | `src/github.ts`; `src/panel/actions.js` (`renderActions()`, `runBlock()`, `runMenu()`), `loadActions()` in `data.js`; "View Actions" in `refMenu()` |
+| GitHub Actions pane                    | `src/github.ts`; `src/panel/actions.js` (`renderActions()`, `branchBlock()`, `runBlock()`, `runMenu()`), `loadActions()` in `data.js`; "View Actions" in `refMenu()` |
 
 ## Known ceilings (intentional, see `shortcut:` comments)
 

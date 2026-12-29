@@ -1,14 +1,16 @@
 // GitHub Actions through the user's own `gh` CLI: the plugin holds no token, gh talks to api.github.com.
 import { execFile } from 'node:child_process'
 import { commandLine, findBinary } from './exec'
-import { mapLimit, readBranchRemote } from './git'
-import type { ActionJob, ActionOp, ActionRun, ActionsSnapshot, RepoActions, RunState } from './protocol'
+import { mapLimit, readActionBranches } from './git'
+import type { ActionBranch, ActionJob, ActionOp, ActionRun, ActionsSnapshot, RepoActions, RunState } from './protocol'
 
 const GH_TIMEOUT_MS = 20_000
 const ACTIONS_TTL_MS = 30_000
-const ACTIONS_CONCURRENCY = 8
+const ACTIONS_CONCURRENCY = 16
 const RUN_LIMIT = 10
-const RUN_FIELDS = 'databaseId,workflowName,displayTitle,event,status,conclusion,createdAt,updatedAt,url'
+/** One repo-wide run list per GitHub slug; runs are grouped by `headBranch` instead of one gh call per branch. */
+const REPO_RUN_LIMIT = 100
+const RUN_FIELDS = 'databaseId,workflowName,displayTitle,event,status,conclusion,createdAt,updatedAt,url,headBranch'
 const RUNNING_JOBS_TTL_MS = 10_000
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure'])
 
@@ -22,6 +24,7 @@ type RawRun = {
   createdAt: string
   updatedAt: string
   url: string
+  headBranch: string
 }
 
 /** A job as the REST API returns it (`gh api …/runs/{id}/jobs`, ~3x faster than `gh run view --json jobs`). */
@@ -79,12 +82,12 @@ export async function readActions(repos: { path: string; view?: string }[], fres
 }
 
 export async function readJobs(path: string, runId: number): Promise<ActionJob[]> {
-  const { repo, run } = await knownRun(path, runId)
+  const { branch, run } = await knownRun(path, runId)
   // A finished run's jobs never change until it is re-run, which moves updatedAt.
-  const key = `${repo.slug}#${runId}#${run.updatedAt}`
+  const key = `${branch.slug}#${runId}#${run.updatedAt}`
   const hit = jobsCache.get(key)
   if (hit && (hit.final || Date.now() - hit.at < RUNNING_JOBS_TTL_MS)) return hit.value
-  const value = gh(['api', `repos/${repo.slug}/actions/runs/${runId}/jobs?per_page=100`]).then((raw) =>
+  const value = gh(['api', `repos/${branch.slug}/actions/runs/${runId}/jobs?per_page=100`]).then((raw) =>
     (JSON.parse(raw) as { jobs: RawJob[] }).jobs.map(toJob)
   )
   jobsCache.set(key, { at: Date.now(), final: run.state !== 'running', value })
@@ -95,19 +98,19 @@ export async function readJobs(path: string, runId: number): Promise<ActionJob[]
 }
 
 export async function runAction(path: string, runId: number, op: ActionOp): Promise<RepoActions> {
-  const { repo, run, view } = await knownRun(path, runId)
+  const { repo, branch, run, view } = await knownRun(path, runId)
   const running = run.state === 'running'
   const allowed = op === 'cancel' ? running : !running && (op === 'rerun' || run.state === 'failed' || run.state === 'cancelled')
   if (!allowed) throw new Error('This run cannot do that now.')
   if (op === 'cancel') {
     // gh reports any 409 as "completed", but GitHub also answers 409 for a run still in progress whose cancel is
     // under way or that is stuck; force-cancel is GitHub's documented fallback for a run that ignores cancel.
-    await gh(['run', 'cancel', String(runId), '-R', repo.slug]).catch((error: Error) => {
+    await gh(['run', 'cancel', String(runId), '-R', branch.slug]).catch((error: Error) => {
       if (!/cannot cancel a workflow run that is completed/i.test(error.message)) throw error
-      return gh(['api', '-X', 'POST', `repos/${repo.slug}/actions/runs/${runId}/force-cancel`])
+      return gh(['api', '-X', 'POST', `repos/${branch.slug}/actions/runs/${runId}/force-cancel`])
     })
   } else {
-    await gh(['run', 'rerun', String(runId), '-R', repo.slug, ...(op === 'rerunFailed' ? ['--failed'] : [])])
+    await gh(['run', 'rerun', String(runId), '-R', branch.slug, ...(op === 'rerunFailed' ? ['--failed'] : [])])
   }
   return (await cached(path, view, true)) ?? repo
 }
@@ -126,30 +129,60 @@ function cached(path: string, view: string | undefined, fresh: boolean, signal?:
 
 async function loadRepo(path: string, view: string | undefined, signal?: AbortSignal): Promise<RepoActions | null> {
   signal?.throwIfAborted()
-  const target = await readBranchRemote(path, view)
-  const slug = githubSlug(target.remoteUrl)
+  const { branches: refs, remoteUrl } = await readActionBranches(path, view)
+  const prepared = refs.map((branch) => ({ ...branch, slug: githubSlug(branch.remoteUrl) }))
+  const slug = prepared.find((branch) => branch.current)?.slug || prepared.find((branch) => branch.slug)?.slug || githubSlug(remoteUrl)
   if (!slug) return null
-  const repo: RepoActions = { path, slug, branch: target.branch, runs: [] }
-  if (!target.branch) return repo
-  try {
-    const raw = JSON.parse(
-      await gh(['run', 'list', '-R', slug, '--branch', target.branch, '--limit', String(RUN_LIMIT), '--json', RUN_FIELDS], signal)
-    ) as RawRun[]
-    repo.runs = raw.map(toRun)
-  } catch (error) {
-    if (error instanceof GhUnavailable || signal?.aborted) throw error
-    repo.error = error instanceof Error ? error.message : String(error)
+  const counts = new Map<string, number>()
+  for (const branch of prepared) {
+    if (branch.slug) counts.set(branch.slug, (counts.get(branch.slug) ?? 0) + 1)
   }
-  return repo
+  const runMaps = new Map<string, Map<string, ActionRun[]>>()
+  let error: string | undefined
+  await Promise.all(
+    [...counts].map(async ([remote, count]) => {
+      try {
+        const limit = Math.min(REPO_RUN_LIMIT, Math.max(RUN_LIMIT, RUN_LIMIT * count))
+        const raw = JSON.parse(
+          await gh(['run', 'list', '-R', remote, '--limit', String(limit), '--json', RUN_FIELDS], signal)
+        ) as RawRun[]
+        const runsByBranch = new Map<string, ActionRun[]>()
+        for (const item of raw) {
+          const list = runsByBranch.get(item.headBranch) ?? []
+          if (list.length < RUN_LIMIT) {
+            list.push(toRun(item))
+            runsByBranch.set(item.headBranch, list)
+          }
+        }
+        runMaps.set(remote, runsByBranch)
+      } catch (caught) {
+        if (caught instanceof GhUnavailable || signal?.aborted) throw caught
+        error ??= caught instanceof Error ? caught.message : String(caught)
+      }
+    })
+  )
+  signal?.throwIfAborted()
+  const branches: ActionBranch[] = prepared.map((branch) => ({
+    name: branch.name,
+    current: branch.current,
+    slug: branch.slug || slug,
+    runs: branch.slug ? runMaps.get(branch.slug)?.get(branch.target) ?? [] : []
+  }))
+  return { path, slug, branches, ...(error ? { error } : {}) }
 }
 
 /** Only runs this worker listed for the repo, never an id the panel made up. */
-async function knownRun(path: string, runId: number): Promise<{ repo: RepoActions; run: ActionRun; view?: string }> {
+async function knownRun(
+  path: string,
+  runId: number
+): Promise<{ repo: RepoActions; branch: ActionBranch; run: ActionRun; view?: string }> {
   for (const [key, entry] of cache) {
     if (!key.startsWith(path + '\0')) continue
     const repo = await entry.value.catch(() => null)
-    const run = repo?.runs.find((item) => item.id === runId)
-    if (repo && run) return { repo, run, view: key.slice(path.length + 1) || undefined }
+    for (const branch of repo?.branches ?? []) {
+      const run = branch.runs.find((item) => item.id === runId)
+      if (run) return { repo: repo as RepoActions, branch, run, view: key.slice(path.length + 1) || undefined }
+    }
   }
   throw new Error('Unknown workflow run.')
 }
