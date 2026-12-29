@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.13.0 — 2026-12-29
+
+### Features
+
+- Drag files and folders from Changes into chat to insert their workspace-relative path.
+- Repositories with uncommitted changes now show an orange dot on the repo icon in the Changes pane; hover the icon to see how many files changed.
+
+### Improvements
+
+- While dragging a Changes row, the preview shows only its icon and name instead of the full row.
+
 ## 1.12.0 — 2026-12-28
 
 ### Features
