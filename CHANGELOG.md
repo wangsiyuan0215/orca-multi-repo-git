@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.14.0 — 2026-12-29
+
+### Features
+
+- Drag a branch or commit row out of the panel as text: a branch copies its name, and a commit copies its message and short hash.
+
+### Improvements
+
+- Dragging a branch or commit row shows a compact preview of just its icon, name and hash, and hides open cards and tooltips.
+
 ## 1.13.0 — 2026-12-29
 
 ### Features
