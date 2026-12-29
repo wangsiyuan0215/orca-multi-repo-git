@@ -9,6 +9,7 @@
   --scm-ahead: #1a7f37;
   --scm-running: #9a6700;
   --scm-behind: #db7c26;
+  --scm-dirty: #db7c26;
   /* Deeper than --scm-behind so a deleted upstream does not read as "has updates". */
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 35%);
   --scm-hover: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 7%);
@@ -18,6 +19,7 @@
   --scm-ahead: #3fb950;
   --scm-running: #d29922;
   --scm-behind: #f0a05a;
+  --scm-dirty: #f0a05a;
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 30%);
 }
 html,

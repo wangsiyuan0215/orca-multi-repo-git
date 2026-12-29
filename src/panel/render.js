@@ -237,7 +237,17 @@ function repoHead(repo, open, kind) {
   const name = document.createElement('span')
   name.className = 'repo-name'
   name.textContent = repo.name
-  toggleBtn.append(twist(open, kind + ':' + repo.path), iconSpan('repo-icon', chrome('folder-git-2')), name)
+  const repoIcon = iconSpan('repo-icon', chrome('folder-git-2'))
+  toggleBtn.append(twist(open, kind + ':' + repo.path), repoIcon, name)
+  if (kind === 'c' && repo.dirty) {
+    repoIcon.removeAttribute('aria-hidden')
+    repoIcon.setAttribute('role', 'img')
+    bindTip(repoIcon, t(repo.dirty === 1 ? '{0} changed file' : '{0} changed files', repo.dirty))
+    const dirtyDot = document.createElement('span')
+    dirtyDot.className = 'repo-dirty'
+    dirtyDot.setAttribute('aria-hidden', 'true')
+    repoIcon.append(dirtyDot)
+  }
   if (kind === 'c') bindRepoRemoteTip(name, repo)
   const repoError = repo.error || state.repoErrors[repo.path]
   if (repoError) {

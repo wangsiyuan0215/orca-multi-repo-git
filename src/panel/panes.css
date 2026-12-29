@@ -311,6 +311,22 @@
   font-size: 12px;
   flex: none;
 }
+.repo-icon {
+  position: relative;
+}
+.repo-dirty {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--scm-dirty);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--orca-background), var(--orca-muted));
+}
+.repo-head:hover .repo-dirty {
+  box-shadow: 0 0 0 1.5px var(--scm-hover);
+}
 .repo-sync {
   display: flex;
   align-items: center;

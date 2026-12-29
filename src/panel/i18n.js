@@ -17,6 +17,8 @@ const ZH = {
   'Some repositories were skipped because the workspace scan hit its limit.': '工作区扫描达到上限，部分仓库未显示。',
   'No changes': '没有更改',
   '{0} more files': '还有 {0} 个文件',
+  '{0} changed file': '{0} 个文件有改动',
+  '{0} changed files': '{0} 个文件有改动',
   'No remote branches': '没有远程分支',
   'No remote': '没有远程仓库',
   'No tags': '没有标签',
