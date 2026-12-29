@@ -242,6 +242,9 @@ function refRow(repo, item) {
     bindTip(mark, t('Current branch'))
     row.append(mark)
   }
+  if (item.kind === 'local' || item.kind === 'remote') {
+    dragText(row, item.name, (label) => [...label.children].filter((el) => el.matches('.branch-icon, .name')))
+  }
   return row
 }
 
@@ -350,7 +353,8 @@ function commitBlock(repo, item, commit, depth = 2) {
   toggleBtn.append(name)
   const hash = document.createElement('span')
   hash.className = 'dir'
-  hash.textContent = commit.hash.startsWith('stash@') ? commit.hash : commit.hash.slice(0, 7)
+  const sha = commit.hash.startsWith('stash@') ? commit.hash : commit.hash.slice(0, 7)
+  hash.textContent = sha
   toggleBtn.append(hash)
   if (commit.committedAt) {
     const when = document.createElement('span')
@@ -358,6 +362,9 @@ function commitBlock(repo, item, commit, depth = 2) {
     when.textContent = '· ' + ago(commit.committedAt)
     toggleBtn.append(when)
   }
+  dragText(row, commit.subject ? `${commit.subject} (${sha})` : sha, (label) =>
+    [...label.children].filter((el) => el.matches('.commit-icon, .name, .dir'))
+  )
   toggleBtn.addEventListener('click', () => toggle('k', key))
   row.append(toggleBtn)
   wrap.className = 'commit-block'

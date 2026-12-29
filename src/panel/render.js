@@ -475,23 +475,30 @@ function renderTree(box, repo, nodes, depth, group, uniform) {
   }
 }
 
-// shortcut: Orca's chat only takes file references from its own views, so this drags the workspace-relative path as plain text; switch once the plugin API offers file drags
 function dragPath(row, repo, path) {
   const rel = repo.rel === '.' ? path : repo.rel.replaceAll('\\', '/') + '/' + path
+  dragText(row, rel)
+}
+
+// shortcut: Orca's chat only takes references from its own views, so these drags pass plain text; switch once the plugin API offers real drags
+function dragText(row, value, previewParts) {
   row.draggable = true
   row.addEventListener('dragstart', (event) => {
-    event.dataTransfer.setData('text/plain', rel)
+    event.dataTransfer.setData('text/plain', value)
+    event.dataTransfer.setData('text/html', '<span>' + value.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]) + '</span>')
     event.dataTransfer.effectAllowed = 'copy'
     // A content-sized copy of the icon and name: the row's own box also catches the tree guides and the row actions.
     const label = row.firstElementChild
     const preview = document.createElement('div')
     preview.className = 'drag-preview'
-    preview.append(...[...label.childNodes].map((node) => node.cloneNode(true)))
+    const parts = previewParts ? previewParts(label) : [...label.childNodes]
+    preview.append(...parts.map((node) => node.cloneNode(true)))
     document.body.append(preview)
     setTimeout(() => preview.remove())
     const box = label.getBoundingClientRect()
     const x = Math.min(Math.max(event.clientX - box.left + 6, 0), preview.offsetWidth)
     event.dataTransfer.setDragImage(preview, x, event.clientY - box.top)
+    hideCard()
     hideTip()
   })
 }
