@@ -26,6 +26,8 @@ function renderSignature() {
     state.error,
     objectJson(state.actions),
     state.actionsError,
+    objectJson(state.issues),
+    state.issuesError,
     JSON.stringify(state.runPending)
   ].join('\n')
 }
@@ -43,6 +45,7 @@ function render(force) {
   document.documentElement.style.setProperty('--progress-phase', -(now % 1400) + 'ms')
   document.documentElement.style.setProperty('--branches-h', Math.max(120, state.ui.branchesH) + 'px')
   document.documentElement.style.setProperty('--actions-h', Math.max(120, state.ui.actionsH) + 'px')
+  document.documentElement.style.setProperty('--issues-h', Math.max(120, state.ui.issuesH) + 'px')
   patch(app, buildApp(state.snapshot))
   if (tipAnchor && !tipAnchor.isConnected) hideTip()
 }
@@ -57,7 +60,9 @@ function buildApp(snapshot) {
     state.ui.changes && state.ui.branches && sash('branches'),
     pane('branches', t('Repositories'), snapshot, renderBranches),
     state.ui.actions && (state.ui.changes || state.ui.branches) && sash('actions'),
-    pane('actions', 'GitHub Actions', snapshot, renderActions)
+    pane('actions', 'GitHub Actions', snapshot, renderActions),
+    state.ui.issues && (state.ui.changes || state.ui.branches || state.ui.actions) && sash('issues'),
+    pane('issues', 'GitHub Issues', snapshot, renderIssues)
   ].filter(Boolean)
 }
 
@@ -65,7 +70,8 @@ function pane(key, title, snapshot, body) {
   const wrap = document.createElement('section')
   wrap.className = 'pane ' + key + (state.ui[key] ? ' open' : ' collapsed')
   if (key === 'branches' && state.ui.branches && !state.ui.changes) wrap.classList.add('fill')
-  if (key === 'actions' && state.ui.actions && !state.ui.changes && !state.ui.branches) wrap.classList.add('fill')
+  if (key === 'actions' && state.ui.actions && !state.ui.changes && !state.ui.branches && !state.ui.issues) wrap.classList.add('fill')
+  if (key === 'issues' && state.ui.issues && !state.ui.changes && !state.ui.branches) wrap.classList.add('fill')
   const head = document.createElement('div')
   head.className = 'pane-head'
   const toggleBtn = document.createElement('button')
@@ -75,7 +81,7 @@ function pane(key, title, snapshot, body) {
   toggleBtn.append(twist(state.ui[key], 'p:' + key), text(title))
   if (key === 'changes') toggleBtn.append(badge(sectionCount(snapshot)))
   else if (key === 'actions') toggleBtn.append(...actionsBadges())
-  else {
+  else if (key !== 'issues') {
     const tab = document.createElement('span')
     tab.className = 'muted pane-tab'
     tab.textContent = '· ' + t((TABS.find((item) => item[0] === state.ui.tab) || TABS[0])[1])
@@ -101,6 +107,7 @@ function pane(key, title, snapshot, body) {
     }
     saveUi()
     if (key === 'actions') startActions()
+    if (key === 'issues') startIssues()
   })
   head.append(toggleBtn)
   const actions = document.createElement('div')
@@ -131,6 +138,8 @@ function pane(key, title, snapshot, body) {
         spinBtn(t('Refresh'), () => loadActions(true))
       )
     }
+  } else if (key === 'issues') {
+    if (state.ui.issues) actions.append(spinBtn(t('Refresh'), () => loadIssues(true)))
   } else {
     if (state.ui.branches) {
       for (const [id, label, icon] of TABS) {
@@ -170,7 +179,7 @@ function sash(key) {
   el.className = 'sash'
   el.setAttribute('role', 'separator')
   el.setAttribute('aria-orientation', 'horizontal')
-  el.setAttribute('aria-label', t(key === 'actions' ? 'Resize GitHub Actions' : 'Resize branches'))
+  el.setAttribute('aria-label', t(key === 'actions' ? 'Resize GitHub Actions' : key === 'issues' ? 'Resize GitHub Issues' : 'Resize branches'))
   el.addEventListener('mousedown', (event) => {
     event.preventDefault()
     const startY = event.clientY

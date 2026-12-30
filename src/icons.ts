@@ -70,6 +70,8 @@ export function chromeIcons(): Record<string, string> {
       'circle-check',
       'circle-slash',
       'circle',
+      'circle-dot',
+      'message-square',
       'loader-circle',
       'external-link',
       'x',

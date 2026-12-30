@@ -197,6 +197,42 @@ export type ActionsSnapshot = {
 
 export type ActionOp = 'rerunFailed' | 'rerun' | 'cancel'
 
+export type IssueState = 'open' | 'closed'
+
+export type Issue = {
+  number: number
+  title: string
+  state: IssueState
+  author: string
+  labels: { name: string }[]
+  comments: number
+  updatedAt: number | null
+  url: string
+}
+
+export type IssuePage = {
+  total: number
+  issues: Issue[]
+  more: boolean
+}
+
+export type RepoIssues = {
+  path: string
+  /** `owner/name` on github.com. */
+  slug: string
+  open: IssuePage
+  closed: IssuePage
+  error?: string
+}
+
+export type IssuesSnapshot = {
+  gh: 'ok' | 'missing' | 'unauthenticated'
+  repos: RepoIssues[]
+}
+
+/** Pages loaded per status in the panel; a repo missing here starts at page 1. */
+export type IssuePages = { open?: number; closed?: number }
+
 declare module 'orca' {
   interface PluginRequests {
     /** `fresh` skips the 30 s repo-list cache and walks the workspace again (the Refresh buttons). */
@@ -231,6 +267,10 @@ declare module 'orca' {
     'scm.actions': { input: { views?: Record<string, string>; fresh?: boolean; paths?: string[] }; output: ActionsSnapshot }
     'scm.actionJobs': { input: { path: string; runId: number }; output: { jobs: ActionJob[] } }
     'scm.actionOp': { input: { path: string; runId: number; op: ActionOp }; output: RepoActions }
+    /** `pages`: repo path → loaded pages per status (10 issues each). `paths`: refresh only these repos. */
+    'scm.issues': { input?: { pages?: Record<string, IssuePages>; fresh?: boolean; paths?: string[] }; output: IssuesSnapshot }
+    /** Opens the issue in an Orca browser tab; `opened` is false when the Orca CLI could not open one. */
+    'scm.issueOpen': { input: { path: string; number: number }; output: { opened: boolean; url: string } }
   }
   interface PluginPanelEvents {
     'scm.changed': { workspaceId: string | null }

@@ -94,9 +94,12 @@ async function doRefresh(force, token) {
       cardCache = {}
       state.actions = null
       state.actionsError = ''
+      state.issues = null
+      state.issuesError = ''
       state.jobs = {}
       state.runPending = {}
       startActions(true)
+      startIssues(true)
     }
     if (!state.ui.viewMode) state.ui.viewMode = state.uiChrome.viewMode
     trackRepoTokens(snapshot)
@@ -184,12 +187,16 @@ async function loadUi(workspaceId) {
     changes: true,
     branches: true,
     actions: false,
+    issues: false,
     actionsBranch: {},
+    issueState: {},
+    issuePages: {},
     open: {},
     viewMode: state.uiChrome?.viewMode || 'list',
     tab: 'local',
     branchesH: 280,
     actionsH: 240,
+    issuesH: 240,
     sortBy: 'path',
     hidden: {}
   }
@@ -201,12 +208,16 @@ async function loadUi(workspaceId) {
       changes: stored.changes !== false,
       branches: stored.branches !== false,
       actions: stored.actions === true,
+      issues: stored.issues === true,
       actionsBranch: stored.actionsBranch && typeof stored.actionsBranch === 'object' ? stored.actionsBranch : {},
+      issueState: stored.issueState && typeof stored.issueState === 'object' ? stored.issueState : {},
+      issuePages: stored.issuePages && typeof stored.issuePages === 'object' ? stored.issuePages : {},
       open: migrateOpen(stored.open && typeof stored.open === 'object' ? stored.open : {}),
       viewMode: stored.viewMode === 'tree' ? 'tree' : stored.viewMode === 'list' ? 'list' : state.ui.viewMode,
       tab: TABS.some((item) => item[0] === stored.tab) ? stored.tab : 'local',
       branchesH: typeof stored.branchesH === 'number' ? stored.branchesH : 280,
       actionsH: typeof stored.actionsH === 'number' ? stored.actionsH : 240,
+      issuesH: typeof stored.issuesH === 'number' ? stored.issuesH : 240,
       sortBy: stored.sortBy === 'name' || stored.sortBy === 'status' ? stored.sortBy : 'path',
       hidden: stored.hidden && typeof stored.hidden === 'object' ? stored.hidden : {}
     }
@@ -243,7 +254,7 @@ function isOpen(kind, path) {
 
 async function toggle(kind, path) {
   const key = kind + ':' + path
-  state.ui.open[key] = kind === 'g' || kind === 'a' ? state.ui.open[key] === false : !state.ui.open[key]
+  state.ui.open[key] = kind === 'g' || kind === 'a' || kind === 'i' ? state.ui.open[key] === false : !state.ui.open[key]
   state.toggled = key
   if (kind === 'r' || kind === 'k' || kind === 'j') state.selected = key
   if (kind === 'j') {
@@ -260,7 +271,7 @@ async function toggle(kind, path) {
     return
   }
   await saveUi()
-  if (kind !== 'g' && kind !== 'a' && state.ui.open[key]) {
+  if (kind !== 'g' && kind !== 'a' && kind !== 'i' && state.ui.open[key]) {
     try {
       if (kind === 'r') await paneLoading('branches', () => loadCommits(path))
       else if (kind === 'k') {
@@ -293,7 +304,7 @@ function refreshAll() {
 }
 
 let repoLoads = 0
-const paneLoads = { branches: 0, actions: 0 }
+const paneLoads = { branches: 0, actions: 0, issues: 0 }
 
 async function paneLoading(pane, work) {
   document.body.classList.toggle(pane + '-loading', ++paneLoads[pane] > 0)
@@ -448,6 +459,63 @@ async function viewActions(repo, item) {
   await saveUi()
   render(true)
   startActions()
+}
+
+const ISSUES_POLL_MS = 30000
+let issuesTimer = 0
+let issuesSeq = 0
+let issuesAbort = null
+
+function startIssues(fresh = false) {
+  void loadIssues(fresh)
+  scheduleIssues()
+}
+
+function scheduleIssues() {
+  clearTimeout(issuesTimer)
+  if (!state.ui.issues) return
+  issuesTimer = setTimeout(async () => {
+    if (!document.hidden) await loadIssues(false)
+    scheduleIssues()
+  }, ISSUES_POLL_MS)
+}
+
+function issuePagesFor(path) {
+  const saved = state.ui.issuePages && state.ui.issuePages[path]
+  const count = (value) => (Number.isInteger(value) && value >= 1 ? Math.min(value, 1000) : 1)
+  return { open: count(saved?.open), closed: count(saved?.closed) }
+}
+
+function issuePagesInput() {
+  const out = {}
+  for (const path of Object.keys(state.ui.issuePages || {})) out[path] = issuePagesFor(path)
+  return out
+}
+
+async function loadIssues(fresh, paths) {
+  issuesAbort?.abort()
+  issuesAbort = null
+  const seq = ++issuesSeq
+  if (!state.ui.issues || !state.snapshot?.workspaceId || state.snapshot.unsupported) return
+  issuesAbort = new AbortController()
+  try {
+    const signal = issuesAbort.signal
+    const input = { pages: issuePagesInput(), fresh, ...(paths ? { paths } : {}) }
+    const issues = await paneLoading('issues', () => orca.plugin.request('scm.issues', input, { timeoutMs: 90000, signal }))
+    if (seq !== issuesSeq) return
+    if (paths && state.issues) {
+      const updated = new Map(issues.repos.map((item) => [item.path, item]))
+      state.issues = {
+        ...state.issues,
+        gh: issues.gh,
+        repos: state.issues.repos.map((repo) => updated.get(repo.path) || repo)
+      }
+    } else state.issues = issues
+    state.issuesError = ''
+  } catch (error) {
+    if (seq === issuesSeq) state.issuesError = error.message || String(error)
+  }
+  if (seq === issuesSeq) render(false)
 }
 
 async function openUrl(url) {

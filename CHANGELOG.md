@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.0 — 2026-12-30
+
+### Features
+
+- GitHub Issues pane, collapsed by default below GitHub Actions: every GitHub repository's issues split into Open / Closed tabs with totals, 10 per page with **Load more** (each status keeps its own page position). Each row shows the number, title, author, labels, comment count and update time.
+- Click an issue to open it in Orca's built-in browser; right-click for Open on GitHub / Copy Link. Read-only, pull requests excluded, refreshes every 30 seconds while open.
+
 ## 1.16.0 — 2026-12-30
 
 ### Features

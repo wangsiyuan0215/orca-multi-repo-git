@@ -1,0 +1,131 @@
+/* GitHub Issues pane: open/closed tabs, issue rows, labels and paging. */
+.issue-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 8px 2px calc(var(--indent) + var(--step));
+}
+.issue-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--orca-muted-foreground);
+  font-size: 12px;
+}
+.issue-tab:hover {
+  background: var(--scm-hover);
+  color: var(--orca-foreground);
+}
+.issue-tab.active {
+  background: var(--orca-muted);
+  color: var(--orca-foreground);
+  font-weight: 600;
+}
+.issue-tab .badge {
+  margin-left: 4px;
+}
+.issue-row {
+  display: flex;
+  min-width: 0;
+  padding: 2px 8px 2px 0;
+  cursor: pointer;
+}
+.issue-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  min-width: 0;
+  height: auto;
+}
+.issue-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 20px;
+}
+.issue-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.issue-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+}
+.issue-icon.open {
+  color: var(--scm-ahead);
+}
+.issue-icon.closed {
+  color: var(--scm-issue-closed);
+}
+.issue-number {
+  margin-right: 4px;
+  flex: none;
+  color: var(--orca-muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.issue-main .issue-title {
+  flex: 1 1 auto;
+  max-width: none;
+}
+.issue-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 20px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--orca-muted-foreground);
+  font-size: 11px;
+  line-height: 16px;
+}
+.issue-label {
+  flex: none;
+  max-width: 96px;
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--orca-foreground) 18%, transparent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10px;
+}
+.issue-more-labels,
+.issue-author,
+.issue-comments {
+  flex: none;
+}
+.issue-comments {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.comment-icon {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.comment-icon svg {
+  width: 11px;
+  height: 11px;
+  stroke: currentColor;
+  fill: none;
+}
+.pane.issues .load-more {
+  margin-left: calc(var(--indent) + var(--step) + 4px);
+}
+.pane.issues .repo-body > .empty {
+  padding-left: calc(var(--indent) + var(--step) + 20px);
+}

@@ -37,7 +37,7 @@ import {
   workspaceRelative,
   writeRevisionFile
 } from './git'
-import { readActions, readJobs, runAction } from './github'
+import { readActions, readIssues, readJobs, repoSlug, runAction } from './github'
 import { chromeIcons, readOrcaSettings, resolveFileIcon, resolveFolderIcon } from './icons'
 import type { ActionOp, FileGroup, GitOp, ScmCommitRange, ScmFile, ScmRepoDetail, ScmSnapshot, ScmUi } from './protocol'
 import { refreshStatusBar, startStatusBar, stopStatusBar } from './status-bar'
@@ -50,6 +50,8 @@ export function deactivate(): Promise<void> | undefined {
 
 /** Per panel: the Actions request still running, aborted when that panel asks again. */
 const actionsRuns = new Map<string, AbortController>()
+/** Per panel: the Issues request still running, aborted when that panel asks again. */
+const issuesRuns = new Map<string, AbortController>()
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   await startStatusBar(orca)
@@ -181,6 +183,33 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const path = repoPath(input)
     await withRepo(await requireLocalWorkspace(orca), path, () => null)
     return runAction(path, runIdOf(input), actionOpOf(input))
+  })
+
+  orca.panels.handle('scm.issues', async (input, { panel, signal }) => {
+    issuesRuns.get(panel.id)?.abort()
+    const run = new AbortController()
+    issuesRuns.set(panel.id, run)
+    try {
+      const workspace = await requireLocalWorkspace(orca)
+      const pages = issuePagesOf(input)
+      const only = pathsOf(input)
+      const fresh = prop(input, 'fresh') === true
+      const paths = knownRepos(workspace.path).filter((path) => !only || only.includes(path))
+      return await readIssues(paths.map((path) => ({ path, pages: pages[path] })), fresh, AbortSignal.any([signal, run.signal]))
+    } finally {
+      if (issuesRuns.get(panel.id) === run) issuesRuns.delete(panel.id)
+    }
+  })
+  orca.panels.handle('scm.issueOpen', async (input) => {
+    const workspace = await requireLocalWorkspace(orca)
+    const path = repoPath(input)
+    const number = issueNumberOf(input)
+    return withRepo(workspace, path, async () => {
+      const slug = await repoSlug(path)
+      if (!slug) throw fail('action_failed', 'No GitHub remote for this repository.')
+      const url = `https://github.com/${slug}/issues/${number}`
+      return { opened: await openBrowserTab(workspace.path, url), url }
+    })
   })
 
   orca.panels.handle('scm.copy', async (input) => {
@@ -334,27 +363,37 @@ function optionalGroup(input: unknown): 'conflict' | 'staged' | 'changes' | 'unt
   throw fail('invalid_params', 'Missing file group.')
 }
 
-function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): Promise<boolean> {
-  const args = ['file', 'diff', absFile, '--worktree', 'path:' + workspacePath, '--focus', '--json']
-  if (staged) args.splice(3, 0, '--staged')
+type OrcaCliResult = { ok?: boolean; result?: { opened?: boolean } }
+
+function runOrcaCli(args: string[]): Promise<OrcaCliResult | null> {
   let command: ReturnType<typeof commandLine>
   try {
     command = commandLine(orcaCli(), args)
   } catch {
-    return Promise.resolve(false)
+    return Promise.resolve(null)
   }
-  return new Promise((resolveDiff) => {
+  return new Promise((resolveCli) => {
     const options = { encoding: 'utf8' as const, timeout: 15_000, windowsVerbatimArguments: command.windowsVerbatimArguments }
     execFile(command.file, command.args, options, (error, stdout) => {
-      if (error) return resolveDiff(false)
+      if (error) return resolveCli(null)
       try {
-        const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { opened?: boolean } }
-        resolveDiff(parsed.ok === true && parsed.result?.opened === true)
+        resolveCli(JSON.parse(stdout) as OrcaCliResult)
       } catch {
-        resolveDiff(false)
+        resolveCli(null)
       }
     })
   })
+}
+
+function openNativeDiff(workspacePath: string, absFile: string, staged: boolean): Promise<boolean> {
+  const args = ['file', 'diff', absFile, '--worktree', 'path:' + workspacePath, '--focus', '--json']
+  if (staged) args.splice(3, 0, '--staged')
+  return runOrcaCli(args).then((parsed) => parsed?.ok === true && parsed.result?.opened === true)
+}
+
+async function openBrowserTab(workspacePath: string, url: string): Promise<boolean> {
+  const parsed = await runOrcaCli(['browser', 'tab', 'create', '--url', url, '--worktree', 'path:' + workspacePath, '--focus', '--json'])
+  return parsed?.ok === true
 }
 
 export function orcaCliName(platform: string = process.platform): string {
@@ -467,6 +506,31 @@ function actionOpOf(input: unknown): ActionOp {
   const op = field(input, 'op')
   if (op === 'rerunFailed' || op === 'rerun' || op === 'cancel') return op
   throw fail('invalid_params', 'Unknown Actions operation.')
+}
+
+function issueNumberOf(input: unknown): number {
+  const number = prop(input, 'number')
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) throw fail('invalid_params', 'Invalid issue number.')
+  return number
+}
+
+function issuePagesOf(input: unknown): Record<string, { open: number; closed: number }> {
+  const pages = prop(input, 'pages')
+  if (pages === undefined) return {}
+  if (!pages || typeof pages !== 'object' || Array.isArray(pages)) throw fail('invalid_params', 'Invalid issue page.')
+  const out: Record<string, { open: number; closed: number }> = {}
+  for (const [path, value] of Object.entries(pages)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('invalid_params', 'Invalid issue page.')
+    const counts = value as { open?: unknown; closed?: unknown }
+    out[path] = { open: issuePageCount(counts.open), closed: issuePageCount(counts.closed) }
+  }
+  return out
+}
+
+function issuePageCount(value: unknown): number {
+  if (value === undefined) return 1
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 1000) throw fail('invalid_params', 'Invalid issue page.')
+  return value
 }
 
 function checkoutKind(input: unknown): 'local' | 'remote' | 'tag' {

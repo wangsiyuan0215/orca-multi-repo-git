@@ -12,6 +12,7 @@
   --scm-dirty: #db7c26;
   /* Deeper than --scm-behind so a deleted upstream does not read as "has updates". */
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 35%);
+  --scm-issue-closed: #8250df;
   --scm-hover: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 7%);
 }
 :root.dark {
@@ -21,6 +22,7 @@
   --scm-behind: #f0a05a;
   --scm-dirty: #f0a05a;
   --scm-gone: color-mix(in srgb, var(--orca-destructive), #000 30%);
+  --scm-issue-closed: #a371f7;
 }
 html,
 body {
@@ -90,7 +92,8 @@ textarea:focus-visible {
   transition: opacity 0.15s;
 }
 body.branches-loading .branches > .pane-progress,
-body.actions-loading .actions > .pane-progress {
+body.actions-loading .actions > .pane-progress,
+body.issues-loading .issues > .pane-progress {
   opacity: 1;
   transition-delay: 0.15s;
 }

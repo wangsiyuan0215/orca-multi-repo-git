@@ -2,11 +2,28 @@
 import { execFile } from 'node:child_process'
 import { commandLine, findBinary } from './exec'
 import { mapLimit, readActionBranches } from './git'
-import type { ActionBranch, ActionJob, ActionOp, ActionRun, ActionsSnapshot, RepoActions, RunState } from './protocol'
+import type {
+  ActionBranch,
+  ActionJob,
+  ActionOp,
+  ActionRun,
+  ActionsSnapshot,
+  Issue,
+  IssuePage,
+  IssuePages,
+  IssueState,
+  IssuesSnapshot,
+  RepoActions,
+  RepoIssues,
+  RunState
+} from './protocol'
 
 const GH_TIMEOUT_MS = 20_000
 const ACTIONS_TTL_MS = 30_000
 const ACTIONS_CONCURRENCY = 16
+const ISSUE_PAGE_SIZE = 10
+const ISSUE_FETCH_MAX = 100
+const ISSUE_FIELDS = 'number title state url createdAt updatedAt author{login} labels(first:20){nodes{name}} comments{totalCount}'
 const RUN_LIMIT = 10
 /** One repo-wide run list per GitHub slug; runs are grouped by `headBranch` instead of one gh call per branch. */
 const REPO_RUN_LIMIT = 100
@@ -38,6 +55,29 @@ type RawJob = {
   html_url: string
 }
 
+type RawIssue = {
+  number: number
+  title: string
+  state: string
+  url: string
+  createdAt: string
+  updatedAt: string
+  author: { login: string } | null
+  labels: { nodes: { name: string }[] }
+  comments: { totalCount: number }
+}
+
+type RawIssueConnection = {
+  totalCount: number
+  pageInfo: { hasNextPage: boolean; endCursor: string | null }
+  nodes: (RawIssue | null)[]
+}
+
+type RawIssuesResponse = {
+  data?: { repository?: Partial<Record<IssueState, RawIssueConnection>> | null }
+  errors?: { message?: string }[]
+}
+
 class GhUnavailable extends Error {
   constructor(readonly state: 'missing' | 'unauthenticated') {
     super(state === 'missing' ? 'GitHub CLI (gh) is not installed.' : 'Run gh auth login to sign in to GitHub.')
@@ -48,6 +88,8 @@ class GhUnavailable extends Error {
 const cache = new Map<string, { at: number; value: Promise<RepoActions | null>; signal?: AbortSignal }>()
 // shortcut: one entry per run attempt someone expanded, never pruned; a few KB each
 const jobsCache = new Map<string, { at: number; final: boolean; value: Promise<ActionJob[]> }>()
+// shortcut: one entry per repo, overwritten when its loaded page counts change; never pruned
+const issuesCache = new Map<string, { key: string; at: number; value: Promise<RepoIssues | null>; signal?: AbortSignal }>()
 
 /** `owner/name` of a github.com remote URL, else null. */
 export function githubSlug(url: string): string | null {
@@ -79,6 +121,29 @@ export async function readActions(repos: { path: string; view?: string }[], fres
   })
   signal?.throwIfAborted()
   return { gh, repos: gh === 'ok' ? rows.filter((row): row is RepoActions => row !== null) : [] }
+}
+
+export async function readIssues(
+  repos: { path: string; pages?: IssuePages }[],
+  fresh = false,
+  signal?: AbortSignal
+): Promise<IssuesSnapshot> {
+  let gh: IssuesSnapshot['gh'] = 'ok'
+  const rows = await mapLimit(repos, ACTIONS_CONCURRENCY, async ({ path, pages }) => {
+    try {
+      return await cachedIssues(path, pages, fresh, signal)
+    } catch (error) {
+      if (error instanceof GhUnavailable) gh = error.state
+      return null
+    }
+  })
+  signal?.throwIfAborted()
+  return { gh, repos: gh === 'ok' ? rows.filter((row): row is RepoIssues => row !== null) : [] }
+}
+
+export async function repoSlug(path: string): Promise<string | null> {
+  const { branches: refs, remoteUrl } = await readActionBranches(path)
+  return pickSlug(refs, remoteUrl)
 }
 
 export async function readJobs(path: string, runId: number): Promise<ActionJob[]> {
@@ -131,7 +196,7 @@ async function loadRepo(path: string, view: string | undefined, signal?: AbortSi
   signal?.throwIfAborted()
   const { branches: refs, remoteUrl } = await readActionBranches(path, view)
   const prepared = refs.map((branch) => ({ ...branch, slug: githubSlug(branch.remoteUrl) }))
-  const slug = prepared.find((branch) => branch.current)?.slug || prepared.find((branch) => branch.slug)?.slug || githubSlug(remoteUrl)
+  const slug = pickSlug(prepared, remoteUrl)
   if (!slug) return null
   const counts = new Map<string, number>()
   for (const branch of prepared) {
@@ -169,6 +234,106 @@ async function loadRepo(path: string, view: string | undefined, signal?: AbortSi
     runs: branch.slug ? runMaps.get(branch.slug)?.get(branch.target) ?? [] : []
   }))
   return { path, slug, branches, ...(error ? { error } : {}) }
+}
+
+/** `owner/name` on github.com for the checked-out branch, else any branch, else the first remote. */
+function pickSlug(branches: { current: boolean; remoteUrl: string }[], remoteUrl: string): string | null {
+  const slugs = branches.map((branch) => ({ current: branch.current, slug: githubSlug(branch.remoteUrl) }))
+  return slugs.find((branch) => branch.current)?.slug || slugs.find((branch) => branch.slug)?.slug || githubSlug(remoteUrl)
+}
+
+function cachedIssues(path: string, pages: IssuePages | undefined, fresh: boolean, signal?: AbortSignal): Promise<RepoIssues | null> {
+  const want = { open: pages?.open ?? 1, closed: pages?.closed ?? 1 }
+  const key = `${want.open}:${want.closed}`
+  const hit = issuesCache.get(path)
+  if (hit && hit.key === key && !fresh && !hit.signal?.aborted && Date.now() - hit.at < ACTIONS_TTL_MS) return hit.value
+  const value = loadIssues(path, want, signal)
+  issuesCache.set(path, { key, at: Date.now(), value, signal })
+  value.catch(() => {
+    if (issuesCache.get(path)?.value === value) issuesCache.delete(path)
+  })
+  return value
+}
+
+async function loadIssues(path: string, pages: { open: number; closed: number }, signal?: AbortSignal): Promise<RepoIssues | null> {
+  signal?.throwIfAborted()
+  const { branches: refs, remoteUrl } = await readActionBranches(path)
+  const slug = pickSlug(refs, remoteUrl)
+  if (!slug) return null
+  try {
+    const { open, closed } = await fetchIssues(slug, pages, signal)
+    return { path, slug, open, closed }
+  } catch (caught) {
+    if (caught instanceof GhUnavailable || signal?.aborted) throw caught
+    const error = caught instanceof Error ? caught.message : String(caught)
+    return { path, slug, open: emptyIssuePage(), closed: emptyIssuePage(), error }
+  }
+}
+
+async function fetchIssues(
+  slug: string,
+  pages: { open: number; closed: number },
+  signal?: AbortSignal
+): Promise<{ open: IssuePage; closed: IssuePage }> {
+  const [owner, name] = slug.split('/')
+  const want: Record<IssueState, number> = { open: pages.open * ISSUE_PAGE_SIZE, closed: pages.closed * ISSUE_PAGE_SIZE }
+  const got: Record<IssueState, Issue[]> = { open: [], closed: [] }
+  const total: Record<IssueState, number> = { open: 0, closed: 0 }
+  const more: Record<IssueState, boolean> = { open: false, closed: false }
+  const after: Record<IssueState, string | null> = { open: null, closed: null }
+  const fetched: Record<IssueState, boolean> = { open: false, closed: false }
+  while (true) {
+    const states = (['open', 'closed'] as const).filter((state) => got[state].length < want[state] && (!fetched[state] || more[state]))
+    if (!states.length) break
+    const selection = states
+      .map((state) => {
+        const first = Math.min(ISSUE_FETCH_MAX, want[state] - got[state].length)
+        return `${state}: issues(states: [${state.toUpperCase()}], first: ${first}, after: $${state}After, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ${ISSUE_FIELDS} } }`
+      })
+      .join(' ')
+    const declarations = ['$owner: String!', '$name: String!', ...states.map((state) => `$${state}After: String`)]
+    const query = `query(${declarations.join(', ')}) { repository(owner: $owner, name: $name) { ${selection} } }`
+    const args = ['api', 'graphql', '-f', `query=${query}`, '-f', `owner=${owner}`, '-f', `name=${name}`]
+    for (const state of states) if (after[state]) args.push('-f', `${state}After=${after[state]}`)
+    const raw = JSON.parse(await gh(args, signal)) as RawIssuesResponse
+    if (raw.errors?.length) throw new Error(raw.errors[0]?.message || 'GitHub API error.')
+    const repository = raw.data?.repository
+    if (!repository) throw new Error('GitHub repository not found.')
+    for (const state of states) {
+      const connection = repository[state] as RawIssueConnection
+      const previous = got[state].length
+      fetched[state] = true
+      total[state] = connection.totalCount
+      const next = connection.pageInfo.endCursor
+      for (const node of connection.nodes) {
+        if (node && got[state].length < want[state]) got[state].push(toIssue(node))
+      }
+      const advanced = got[state].length > previous || (next !== null && next !== after[state])
+      more[state] = connection.pageInfo.hasNextPage && Boolean(next) && advanced
+      after[state] = next
+    }
+  }
+  return {
+    open: { total: total.open, issues: got.open, more: more.open },
+    closed: { total: total.closed, issues: got.closed, more: more.closed }
+  }
+}
+
+function emptyIssuePage(): IssuePage {
+  return { total: 0, issues: [], more: false }
+}
+
+function toIssue(raw: RawIssue): Issue {
+  return {
+    number: raw.number,
+    title: raw.title,
+    state: raw.state === 'CLOSED' ? 'closed' : 'open',
+    author: raw.author?.login ?? '',
+    labels: raw.labels.nodes.map((label) => ({ name: label.name })),
+    comments: raw.comments.totalCount,
+    updatedAt: time(raw.updatedAt),
+    url: raw.url
+  }
 }
 
 /** Only runs this worker listed for the repo, never an id the panel made up. */

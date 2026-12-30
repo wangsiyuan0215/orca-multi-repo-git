@@ -236,7 +236,20 @@ const ZH = {
   'Link copied: {0}': '已复制链接：{0}',
   'Unknown workflow run.': '未知的 workflow 运行。',
   'Invalid workflow run.': '无效的 workflow 运行。',
-  'This run cannot do that now.': '该运行当前无法执行此操作。'
+  'This run cannot do that now.': '该运行当前无法执行此操作。',
+  'Loading issues…': '正在加载 issue…',
+  Open: '打开',
+  Closed: '已关闭',
+  'No open issues': '没有打开的 issue',
+  'No closed issues': '没有已关闭的 issue',
+  '{0} comments': '{0} 条评论',
+  '1 comment': '1 条评论',
+  'Invalid issue number.': '无效的 issue 编号。',
+  'Invalid issue page.': '无效的 issue 分页。',
+  'No GitHub remote for this repository.': '该仓库没有 GitHub 远程仓库。',
+  'GitHub repository not found.': '未找到 GitHub 仓库。',
+  'GitHub API error.': 'GitHub API 错误。',
+  'Resize GitHub Issues': '调整 GitHub Issues 区域大小'
 }
 const DICT = /^zh\b/i.test(LOCALE) ? ZH : {}
 const relativeTime = new Intl.RelativeTimeFormat(LOCALE, { numeric: 'auto' })

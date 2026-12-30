@@ -22,10 +22,12 @@
   height: auto;
 }
 .pane.branches,
-.pane.actions {
+.pane.actions,
+.pane.issues {
   border-top: 1px solid var(--orca-border, var(--orca-input));
 }
-.pane.actions {
+.pane.actions,
+.pane.issues {
   flex: none;
 }
 .pane.actions.open {
@@ -35,7 +37,17 @@
   flex: 1;
   height: auto;
 }
+.pane.issues.open {
+  height: var(--issues-h, 240px);
+}
+.pane.issues.open.fill {
+  flex: 1;
+  height: auto;
+}
 .sash + .pane.actions {
+  border-top: 0;
+}
+.sash + .pane.issues {
   border-top: 0;
 }
 .sash + .pane.branches {
@@ -134,12 +146,14 @@
 .file:hover,
 .ref:hover,
 .commit:hover,
+.issue-row:hover,
 .folder:hover {
   background: var(--scm-hover);
 }
 .file.selected,
 .ref.selected,
-.commit.selected {
+.commit.selected,
+.issue-row.selected {
   --scm-selected-line: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 26%);
   background: color-mix(in srgb, var(--orca-accent), var(--orca-foreground) 13%);
   box-shadow: inset 0 1px var(--scm-selected-line), inset 0 -1px var(--scm-selected-line);
@@ -293,7 +307,8 @@
   padding-bottom: 6px;
 }
 .pane.branches .repo-body,
-.pane.actions .repo-body {
+.pane.actions .repo-body,
+.pane.issues .repo-body {
   --indent: 18px;
   --step: 16px;
 }

@@ -28,6 +28,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 - **Commit history.** Paged commit list per branch with Incoming / Outgoing commits on top, files per commit, and a GitLens-style hover card with author, full message, refs and line stats.
 - **Right-click menus.** Checkout, merge, rebase, reset, rename / delete / create branch, tags, stash push / apply / pop / drop, force push (`--force-with-lease`), revert, create patch.
 - **GitHub Actions pane.** Collapsed by default. Shows the latest 10 workflow runs of each repo's checked-out branch, or any branch via **View Actions** in the branch right-click menu. Expand a run to see its jobs; re-run failed jobs or all jobs, cancel a running run, or open it on GitHub. Refreshes every 30 seconds while open. Uses your own [GitHub CLI](https://cli.github.com) (`gh auth login`).
+- **GitHub Issues pane.** Collapsed by default, below Actions. Every GitHub repo's issues split into Open / Closed tabs with totals, 10 per page with **Load more** (each status keeps its own pages). Shows number, title, author, labels, comment count and update time; click an issue to open it in Orca's built-in browser, right-click for Open on GitHub / Copy Link. Refreshes every 30 seconds while open; read-only, PRs excluded. Uses `gh`.
 - **Feels native.** Follows Orca's light / dark theme and file-icon theme; English and Simplified Chinese. Runs on macOS, Windows and Linux.
 - **Fast.** One poll across 15 repos with 40 changed files each takes about 0.2 s.
 
@@ -51,7 +52,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 | `workspace:write` | Open a clicked file in Orca's editor |
 | `storage:own` | Remember collapsed sections, tabs and view mode per workspace |
 
-The plugin makes no network calls of its own. `git fetch / pull / push` talk only to your repos' own remotes (a background `git fetch` every 3 minutes unless you turn Auto fetch off). The GitHub Actions pane runs your own `gh` CLI, with its login, only while the pane is open. No telemetry.
+The plugin makes no network calls of its own. `git fetch / pull / push` talk only to your repos' own remotes (a background `git fetch` every 3 minutes unless you turn Auto fetch off). The GitHub Actions and GitHub Issues panes run your own `gh` CLI, with its login, only while the pane is open. No telemetry.
 
 Destructive actions (discard, reset, delete branch or tag, drop stash, force push, cancel a workflow run) always ask for confirmation first.
 
@@ -61,6 +62,7 @@ Destructive actions (discard, reset, delete branch or tag, drop stash, force pus
 - Clicking a file in Changes opens Orca's diff tab. Commit and stash files still open the source file. If the file has no remaining change, or the diff cannot be opened, the source file opens instead.
 - The panel polls every 4 seconds while focused, and less often when it is in the background or a refresh is slow (Orca has no Git status event). Workspace scan looks at most 3 folders deep and 64 repos.
 - GitHub Actions: github.com repos only (no GitHub Enterprise), workflow runs only (no third-party checks, logs or manual dispatch). Needs `gh` installed and signed in; otherwise the pane says how to fix it.
+- GitHub Issues: read-only, github.com repos only, issues only (no pull requests), Open / Closed states only. Needs `gh` installed and signed in. Clicking an issue opens Orca's built-in browser via the Orca CLI; without that it falls back to the system browser.
 
 ## Develop
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { githubSlug, readActions, readJobs, runAction, stateOf } from './github'
+import { githubSlug, readActions, readIssues, readJobs, repoSlug, runAction, stateOf } from './github'
 import { nodeBin } from './test-support'
 import * as main from './worker'
 
@@ -35,6 +35,46 @@ const JOBS = [
   { id: 2, name: 'win', status: 'in_progress', conclusion: null, started_at: '2020-01-01T00:00:00Z', completed_at: null, html_url: 'u2' },
   { id: 3, name: 'queued', status: 'queued', conclusion: null, started_at: null, completed_at: null, html_url: 'u3' }
 ]
+const OPEN_ISSUES = Array.from({ length: 105 }, (_, index) => ({
+  number: 100 + index,
+  title: 'Open issue ' + index,
+  state: 'OPEN',
+  url: 'https://github.com/me/demo/issues/' + (100 + index),
+  createdAt: at,
+  updatedAt: at,
+  author: index === 0 ? { login: 'alice' } : index === 1 ? null : { login: 'george' },
+  labels: {
+    nodes:
+      index === 0
+        ? [{ name: 'bug' }, { name: 'p1' }, { name: 'ui' }, { name: 'extra' }]
+        : []
+  },
+  comments: { totalCount: index === 0 ? 1 : 2 }
+}))
+const CLOSED_ISSUES = [
+  {
+    number: 7,
+    title: 'Closed issue',
+    state: 'CLOSED',
+    url: 'https://github.com/me/demo/issues/7',
+    createdAt: at,
+    updatedAt: at,
+    author: { login: 'carol' },
+    labels: { nodes: [] },
+    comments: { totalCount: 0 }
+  },
+  {
+    number: 8,
+    title: 'Another closed issue',
+    state: 'CLOSED',
+    url: 'https://github.com/me/demo/issues/8',
+    createdAt: at,
+    updatedAt: at,
+    author: null,
+    labels: { nodes: [] },
+    comments: { totalCount: 3 }
+  }
+]
 
 /** A fake `gh`: logs its arguments and answers from MODE (ok | auth | fail). */
 function fakeGh(dir: string): { log: string; mode: (value: string) => void } {
@@ -53,6 +93,34 @@ if (mode === 'auth') { process.stderr.write('To get started with GitHub CLI, ple
 if (mode === 'fail') { process.stderr.write('HTTP 404: Not Found\\nmore detail\\n'); process.exit(1) }
 if (mode === 'slow') setTimeout(() => {}, 60000)
 if (mode === 'conflict' && args[1] === 'cancel') { process.stderr.write('Cannot cancel a workflow run that is completed\\n'); process.exit(1) }
+if (args[1] === 'graphql') {
+  if (mode === 'graphql-message') { process.stdout.write(JSON.stringify({ errors: [{ message: 'Resource not accessible' }] })); return }
+  if (mode === 'graphql-blank') { process.stdout.write(JSON.stringify({ errors: [{}] })); return }
+  if (mode === 'graphql-null') { process.stdout.write(JSON.stringify({ data: { repository: null } })); return }
+  const query = (args.find((arg) => arg.startsWith('query=')) || '').slice(6)
+  const repository = {}
+  for (const [state, list] of [['open', ${JSON.stringify(OPEN_ISSUES)}], ['closed', ${JSON.stringify(CLOSED_ISSUES)}]]) {
+    const marker = state + ': issues(states: [' + state.toUpperCase() + '], first: '
+    const at = query.indexOf(marker)
+    if (at < 0) continue
+    if (mode === 'graphql-null-cursor' || mode === 'graphql-stall') {
+      repository[state] = { totalCount: 0, pageInfo: { hasNextPage: true, endCursor: mode === 'graphql-stall' ? 'c0' : null }, nodes: [] }
+      continue
+    }
+    const rest = query.slice(at + marker.length)
+    const first = Number(rest.slice(0, rest.indexOf(',')))
+    const afterArg = args.find((arg) => arg.startsWith(state + 'After='))
+    const start = afterArg ? Number(afterArg.slice((state + 'After=').length + 1)) : 0
+    const end = start + first
+    repository[state] = {
+      totalCount: list.length,
+      pageInfo: { hasNextPage: end < list.length, endCursor: end < list.length ? 'c' + end : null },
+      nodes: list.slice(start, end)
+    }
+  }
+  process.stdout.write(JSON.stringify({ data: { repository } }))
+  return
+}
 if (args[1] === 'list') process.stdout.write(${JSON.stringify(JSON.stringify(RUNS))})
 if (args[0] === 'api') process.stdout.write(${JSON.stringify(JSON.stringify({ jobs: JOBS }))})
 `
@@ -298,5 +366,212 @@ test('serves Actions requests for scanned repos only', async () => {
     if (previous === undefined) delete process.env.MULTI_REPO_GIT_GH
     else process.env.MULTI_REPO_GIT_GH = previous
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('lists open and closed issues, paginates and handles gh failures', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-gh-issues-'))
+  const previous = process.env.MULTI_REPO_GIT_GH
+  try {
+    const repo = join(root, 'repo')
+    const plain = join(root, 'plain')
+    mkdirSync(repo)
+    mkdirSync(plain)
+    initRepo(repo, 'git@github.com:me/demo.git')
+    initRepo(plain, 'https://gitlab.com/me/plain.git')
+    const gh = fakeGh(root)
+
+    const snap = await readIssues([{ path: repo }, { path: plain }])
+    assert.equal(snap.gh, 'ok')
+    assert.deepEqual(
+      snap.repos.map((item) => [item.path, item.slug]),
+      [[repo, 'me/demo']]
+    )
+    const item = snap.repos[0]!
+    assert.equal(item.open.total, 105)
+    assert.equal(item.open.issues.length, 10)
+    assert.equal(item.open.more, true)
+    assert.equal(item.closed.total, 2)
+    assert.equal(item.closed.issues.length, 2)
+    assert.equal(item.closed.more, false)
+    assert.deepEqual(item.open.issues[0], {
+      number: 100,
+      title: 'Open issue 0',
+      state: 'open',
+      author: 'alice',
+      labels: [{ name: 'bug' }, { name: 'p1' }, { name: 'ui' }, { name: 'extra' }],
+      comments: 1,
+      updatedAt: Date.parse(at),
+      url: 'https://github.com/me/demo/issues/100'
+    })
+    assert.equal(item.open.issues[1]!.author, '')
+    assert.equal(item.closed.issues[1]!.author, '')
+    assert.equal(item.closed.issues[0]!.state, 'closed')
+    assert.equal(calls(gh.log).length, 1)
+    const query = calls(gh.log)[0]![3]!
+    assert.equal(query.includes('open: issues'), true)
+    assert.equal(query.includes('closed: issues'), true)
+    assert.equal(query.includes('"'), false)
+    assert.equal(await repoSlug(repo), 'me/demo')
+    assert.equal(await repoSlug(plain), null)
+
+    await readIssues([{ path: repo }])
+    assert.equal(calls(gh.log).length, 1)
+    const two = await readIssues([{ path: repo, pages: { open: 2 } }], true)
+    assert.equal(two.repos[0]!.open.issues.length, 20)
+    assert.equal(two.repos[0]!.open.more, true)
+    assert.equal(two.repos[0]!.closed.issues.length, 2)
+    assert.equal(calls(gh.log).length, 2)
+    const many = await readIssues([{ path: repo, pages: { open: 11, closed: 1 } }], true)
+    assert.equal(many.repos[0]!.open.issues.length, 105)
+    assert.equal(many.repos[0]!.open.more, false)
+    const chunkCalls = calls(gh.log).slice(-2)
+    assert.equal(chunkCalls[0]![3]!.includes('first: 100'), true)
+    assert.equal(chunkCalls[1]!.includes('openAfter=c100'), true)
+    assert.equal(chunkCalls[1]![3]!.includes('closed: issues'), false)
+
+    gh.mode('slow')
+    const stop = new AbortController()
+    const slow = readIssues([{ path: repo }], true, stop.signal)
+    const count = calls(gh.log).length
+    await waitForCalls(gh.log, count + 1)
+    stop.abort()
+    await assert.rejects(slow, { name: 'AbortError' })
+    await assert.rejects(readIssues([{ path: repo }], false, stop.signal), { name: 'AbortError' })
+    assert.equal(calls(gh.log).length, count + 1)
+    gh.mode('ok')
+    assert.equal((await readIssues([{ path: repo }])).repos[0]?.open.issues.length, 10)
+
+    gh.mode('graphql-null-cursor')
+    const nullStart = calls(gh.log).length
+    const nullCursor = await readIssues([{ path: repo }], true)
+    assert.equal(nullCursor.repos[0]?.open.more, false)
+    assert.equal(calls(gh.log).length, nullStart + 1)
+    gh.mode('graphql-stall')
+    const stallStart = calls(gh.log).length
+    const stalled = await readIssues([{ path: repo }], true)
+    assert.equal(stalled.repos[0]?.closed.more, false)
+    assert.equal(calls(gh.log).length, stallStart + 2)
+    gh.mode('ok')
+
+    gh.mode('graphql-message')
+    const message = await readIssues([{ path: repo }], true)
+    assert.equal(message.repos[0]?.error, 'Resource not accessible')
+    assert.deepEqual(message.repos[0]?.open, { total: 0, issues: [], more: false })
+    gh.mode('graphql-blank')
+    assert.equal((await readIssues([{ path: repo }], true)).repos[0]?.error, 'GitHub API error.')
+    gh.mode('graphql-null')
+    assert.equal((await readIssues([{ path: repo }], true)).repos[0]?.error, 'GitHub repository not found.')
+    gh.mode('fail')
+    assert.equal((await readIssues([{ path: repo }], true)).repos[0]?.error, 'HTTP 404: Not Found')
+
+    gh.mode('auth')
+    assert.deepEqual(await readIssues([{ path: repo }], true), { gh: 'unauthenticated', repos: [] })
+    process.env.MULTI_REPO_GIT_GH = join(root, 'no-such-gh')
+    assert.deepEqual(await readIssues([{ path: repo }], true), { gh: 'missing', repos: [] })
+  } finally {
+    if (previous === undefined) delete process.env.MULTI_REPO_GIT_GH
+    else process.env.MULTI_REPO_GIT_GH = previous
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('serves Issues requests for scanned repos only and opens issues in Orca browser tabs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'scm-gh-issues-worker-'))
+  const tools = mkdtempSync(join(tmpdir(), 'scm-gh-issues-tools-'))
+  const previous = { gh: process.env.MULTI_REPO_GIT_GH, cli: process.env.ORCA_CLI_COMMAND }
+  try {
+    initRepo(root, 'git@github.com:me/demo.git')
+    const gh = fakeGh(root)
+    const log = join(tools, 'orca.log')
+    writeFileSync(log, '')
+    process.env.ORCA_CLI_COMMAND = nodeBin(
+      tools,
+      'orca-stub',
+      `const fs = require('fs')
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n')
+const mode = process.env.ORCA_OPEN_MODE || 'ok'
+if (mode === 'fail') { process.stderr.write('nope\\n'); process.exit(1) }
+if (mode === 'false') { process.stdout.write('{"ok":false}'); return }
+if (mode === 'bad') { process.stdout.write('not json'); return }
+process.stdout.write('{"ok":true}')
+`
+    )
+    const host = mockHost({
+      storage: { autoFetch: false },
+      results: {
+        'workspace.readContext': { workspaceId: 'ws1', branch: 'main', displayName: 'demo', terminals: [] },
+        'workspace.list': {
+          workspaces: [{ id: 'ws1', kind: 'worktree', name: 'demo', path: root, branch: 'main', hostId: 'local' }],
+          truncated: false
+        }
+      }
+    })
+    const worker = await mountWorker(main, { host })
+    try {
+      const snap = await worker.request('scm.issues', { pages: { [root]: { open: 2 } }, fresh: true })
+      assert.equal(snap.repos[0]?.open.issues.length, 20)
+      assert.equal(snap.repos[0]?.closed.issues.length, 2)
+      const defaults = await worker.request('scm.issues', { pages: { [root]: {} } as never, fresh: true })
+      assert.equal(defaults.repos[0]?.open.issues.length, 10)
+      assert.equal((await worker.request('scm.issues', {} as never)).repos.length, 1)
+      assert.equal((await worker.request('scm.issues', { paths: [root], fresh: true })).repos.length, 1)
+      assert.equal((await worker.request('scm.issues', { paths: [join(root, 'missing')], fresh: true })).repos.length, 0)
+      await assert.rejects(worker.request('scm.issues', { paths: 'x' } as never), /Invalid repository list/)
+      await assert.rejects(worker.request('scm.issues', { pages: 'x' } as never), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: null } } as never), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: 3 } } as never), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: [] } } as never), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: { open: 0 } } }), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: { open: 1.5 } } }), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: { open: 1001 } } }), /Invalid issue page/)
+      await assert.rejects(worker.request('scm.issues', { pages: { [root]: { closed: 'x' } } }), /Invalid issue page/)
+
+      gh.mode('slow')
+      const count = calls(gh.log).length
+      const stale = assert.rejects(worker.request('scm.issues', { fresh: true }), /abort/i)
+      await waitForCalls(gh.log, count + 1)
+      gh.mode('ok')
+      const latest = await worker.request('scm.issues', {} as never)
+      assert.equal(latest.repos[0]?.open.issues.length, 10)
+      await stale
+
+      const opened = await worker.request('scm.issueOpen', { path: root, number: 42 })
+      assert.deepEqual(opened, { opened: true, url: 'https://github.com/me/demo/issues/42' })
+      assert.deepEqual(JSON.parse(readFileSync(log, 'utf8').trim().split('\n')[0]!), [
+        'browser',
+        'tab',
+        'create',
+        '--url',
+        'https://github.com/me/demo/issues/42',
+        '--worktree',
+        'path:' + root,
+        '--focus',
+        '--json'
+      ])
+      process.env.ORCA_OPEN_MODE = 'false'
+      assert.equal((await worker.request('scm.issueOpen', { path: root, number: 42 })).opened, false)
+      process.env.ORCA_OPEN_MODE = 'bad'
+      assert.equal((await worker.request('scm.issueOpen', { path: root, number: 42 })).opened, false)
+      process.env.ORCA_OPEN_MODE = 'fail'
+      assert.equal((await worker.request('scm.issueOpen', { path: root, number: 42 })).opened, false)
+      delete process.env.ORCA_OPEN_MODE
+      await assert.rejects(worker.request('scm.issueOpen', { path: root, number: 0 }), /Invalid issue number/)
+      await assert.rejects(worker.request('scm.issueOpen', { path: root } as never), /Invalid issue number/)
+      await assert.rejects(worker.request('scm.issueOpen', { path: root, number: 1.5 }), /Invalid issue number/)
+      await assert.rejects(worker.request('scm.issueOpen', { path: tmpdir(), number: 1 }), /Unknown repository/)
+      git(root, ['remote', 'set-url', 'origin', 'https://gitlab.com/me/plain.git'])
+      await assert.rejects(worker.request('scm.issueOpen', { path: root, number: 1 }), /No GitHub remote/)
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    if (previous.gh === undefined) delete process.env.MULTI_REPO_GIT_GH
+    else process.env.MULTI_REPO_GIT_GH = previous.gh
+    if (previous.cli === undefined) delete process.env.ORCA_CLI_COMMAND
+    else process.env.ORCA_CLI_COMMAND = previous.cli
+    delete process.env.ORCA_OPEN_MODE
+    rmSync(root, { recursive: true, force: true })
+    rmSync(tools, { recursive: true, force: true })
   }
 })
