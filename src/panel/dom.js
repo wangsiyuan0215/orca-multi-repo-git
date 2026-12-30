@@ -112,16 +112,16 @@ function splitPath(path) {
   return { name: trimmed.slice(slash + 1) + (path.endsWith('/') ? '/' : ''), dir: trimmed.slice(0, slash) }
 }
 
-function syncCounts(item) {
+function syncCounts(item, both) {
   const box = document.createElement('span')
   box.className = 'sync-count'
-  if (item.behind) {
+  if (both || item.behind) {
     const down = document.createElement('span')
     down.className = 'behind'
     down.textContent = item.behind + '↓'
     box.append(down)
   }
-  if (item.ahead) {
+  if (both || item.ahead) {
     const up = document.createElement('span')
     up.className = 'ahead'
     up.textContent = item.ahead + '↑'
@@ -142,10 +142,10 @@ function syncBtn(repo) {
   const key = t({ pull: 'Pull {0}', push: 'Push {0}', sync: 'Sync {0}' }[mode], repo.name)
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'icon sync-btn ' + { pull: 'net behind', push: 'net ahead', sync: 'spin' }[mode]
-  // The counts say what the click does, so the icon only shows when there is nothing to pull or push.
-  if (repo.behind || repo.ahead) button.append(...syncCounts(repo).childNodes)
-  else button.innerHTML = chrome('refresh-cw')
+  button.className = 'icon sync-btn ' + (mode === 'sync' ? 'spin' : 'net')
+  // Keep the sync icon and show both counts (0 included) while there is something to sync.
+  button.innerHTML = chrome('refresh-cw')
+  if (repo.behind || repo.ahead) button.append(syncCounts(repo, true))
   button.disabled = syncBlocked(repo)
   bindTip(button, syncTip(repo, mode) || key)
   pendingClick(button, key, () =>

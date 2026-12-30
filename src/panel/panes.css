@@ -385,6 +385,14 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.icon.sync-btn .sync-count,
+.commit-btn .sync-count {
+  margin-left: 0;
+}
+.icon.sync-btn .sync-count span,
+.commit-btn .sync-count span {
+  color: inherit;
+}
 .pane-note {
   margin-left: 6px;
   font-weight: 400;

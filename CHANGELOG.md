@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.16.0 — 2026-12-30
+
+### Features
+
+- In the Changes pane, the repository sync button keeps its sync icon and also shows the ahead/behind counts (`3↓ 0↑`, zero included).
+- When a repository has commits to pull or push, the commit button below the message box acts as sync (pull, push or sync) and shows the same icon and counts.
+
+### Improvements
+
+- Ahead/behind counts in the Changes pane now match the icon and text color instead of orange and green.
+
 ## 1.15.0 — 2026-12-29
 
 ### Features

@@ -111,18 +111,26 @@ function commitBox(repo) {
   action.className = 'commit-btn net'
   const primary = primaryKey(repo)
   const key = 'commit-btn:' + repo.path
-  if (primary === 'sync') {
-    action.insertAdjacentHTML('beforeend', chrome('git-compare-arrows'))
-    action.append(t('Sync Changes') + (repo.behind ? ' ' + repo.behind + '↓' : '') + (repo.ahead ? ' ' + repo.ahead + '↑' : ''))
-    pendingClick(action, key, () => run(repo.path, 'scm.sync', { path: repo.path }, 120000))
-  } else if (primary === 'pull') {
-    action.insertAdjacentHTML('beforeend', chrome('download'))
-    action.append(t('Pull Changes') + (repo.behind ? ' ' + repo.behind + '↓' : ''))
-    pendingClick(action, key, () => run(repo.path, 'scm.pull', { path: repo.path }, 120000))
-  } else if (primary === 'push' || primary === 'publish') {
+  if (primary === 'sync' || primary === 'pull' || primary === 'push') {
+    action.insertAdjacentHTML('beforeend', chrome('refresh-cw'))
+    action.append(t({ sync: 'Sync Changes', pull: 'Pull Changes', push: 'Push Changes' }[primary]), syncCounts(repo, true))
+    pendingClick(
+      action,
+      t({ pull: 'Pull {0}', push: 'Push {0}', sync: 'Sync {0}' }[primary], repo.name),
+      () =>
+        run(
+          repo.path,
+          'scm.' + primary,
+          primary === 'push' ? { path: repo.path, branch: repo.branch } : { path: repo.path },
+          120000
+        )
+    )
+  } else if (primary === 'publish') {
     action.insertAdjacentHTML('beforeend', chrome('arrow-up'))
-    action.append(t(primary === 'publish' ? 'Publish Branch' : 'Push Changes'))
-    pendingClick(action, key, () => run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000))
+    action.append(t('Publish Branch'))
+    pendingClick(action, key, () =>
+      run(repo.path, 'scm.push', { path: repo.path, branch: repo.branch }, 120000)
+    )
   } else {
     action.insertAdjacentHTML('beforeend', chrome('check'))
     action.append(t('Commit'))

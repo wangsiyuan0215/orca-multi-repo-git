@@ -352,10 +352,10 @@ function repoHead(repo, open, kind) {
 function primaryKey(repo) {
   if (repo.error || state.repoErrors[repo.path]) return ''
   if (commitBlocked(repo)) return ''
-  if (repo.dirty) return 'commit'
   if (repo.behind && repo.ahead) return 'sync'
   if (repo.behind) return 'pull'
   if (repo.ahead) return 'push'
+  if (repo.dirty) return 'commit'
   return unpublished(repo) ? 'publish' : ''
 }
 
