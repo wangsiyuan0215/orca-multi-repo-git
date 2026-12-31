@@ -113,7 +113,7 @@ function commitBox(repo) {
   const key = 'commit-btn:' + repo.path
   if (primary === 'sync' || primary === 'pull' || primary === 'push') {
     action.insertAdjacentHTML('beforeend', chrome('refresh-cw'))
-    action.append(t({ sync: 'Sync Changes', pull: 'Pull Changes', push: 'Push Changes' }[primary]), syncCounts(repo, true))
+    action.append(t({ sync: 'Sync Changes', pull: 'Pull Changes', push: 'Push Changes' }[primary]), syncCounts(repo))
     pendingClick(
       action,
       t({ pull: 'Pull {0}', push: 'Push {0}', sync: 'Sync {0}' }[primary], repo.name),

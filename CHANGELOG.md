@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.0 — 2026-12-31
+
+### Improvements
+
+- When the commit button acts as sync, it hides zero counts: only the pull count when pulling, only the push count when pushing.
+
 ## 1.17.0 — 2026-12-30
 
 ### Features
