@@ -43,7 +43,8 @@ export async function startStatusBar(orca: OrcaWorkerApi): Promise<void> {
     } catch (error) {
       const message = errorText(error)
       orca.log(`scm.syncParent failed: ${message}`)
-      await orca.host.call('notifications.show', { title: 'Multi-Repo Git', body: message }).catch(() => {})
+      // Orca refuses a notification body over 1000 characters, which git errors can exceed.
+      await orca.host.call('notifications.show', { title: 'Multi-Repo Git', body: message.slice(0, 1000) }).catch(() => {})
     }
   })
   orca.events.on('workspace.changed', async () => {

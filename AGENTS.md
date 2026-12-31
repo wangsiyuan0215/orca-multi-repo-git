@@ -10,7 +10,7 @@ Orca plugin that adds a **Git panel to Orca's right sidebar**: local changes, co
 - **Plugin id:** `multi-repo-git` (panel id `multi-repo-git`); loaded locally as `local.multi-repo-git` (Orca names the publisher after the install source: GitHub/GitLab owner, or `local` for a folder)
 - **Current version:** see `orca-plugin.json` (do not hardcode here)
 - **Runtime:** Orca plugin manifest v2, `pluginApi: 1`, `engines.orca >=1.4.291`, `execution: "trusted-worker"`. Worker is TypeScript (`src/worker.ts`, run by Orca, no build step); the panel is plain HTML/CSS/JS (`src/panel.html` + `src/panel/*.css` + `src/panel/*.js`, `ui: "html"`, `whenHidden: "keep"`).
-- **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace).
+- **Capabilities:** `workspace:read`, `workspace:write` (only for `editor.open`), `storage:own` (collapse/tab/view state per workspace), `notifications:show` (why `scm.syncParent` failed).
 - **Network:** none of its own. `git pull/fetch/push` talk to the repo's own remotes (`autofetch.ts` runs `git fetch --prune` every 3 min for the focused workspace unless the user turned it off). The GitHub Actions and GitHub Issues panes run the user's own `gh` CLI (its auth, its api.github.com calls) only while that pane is open. No telemetry.
 - **Platforms:** macOS, Windows and Linux are all supported; CI (`.github/workflows/test.yml`) runs `orca plugin validate`, `orca plugin test` and the 100% coverage gate on Ubuntu and Windows against pinned Orca `ORCA_VERSION`; the local macOS pre-push hook runs the same gate before every push and release.
 

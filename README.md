@@ -51,6 +51,7 @@ Then open **Multi-Repo Git** from Orca's right sidebar. The status bar shows the
 | `workspace:read` | Find the focused workspace and its repos |
 | `workspace:write` | Open a clicked file in Orca's editor |
 | `storage:own` | Remember collapsed sections, tabs and view mode per workspace |
+| `notifications:show` | Tell you why syncing the parent repository from the status bar failed |
 
 The plugin makes no network calls of its own. `git fetch / pull / push` talk only to your repos' own remotes (a background `git fetch` every 3 minutes unless you turn Auto fetch off). The GitHub Actions and GitHub Issues panes run your own `gh` CLI, with its login, only while the pane is open. No telemetry.
 

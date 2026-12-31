@@ -494,6 +494,14 @@ test('shows Chinese loading text for a zh language pack', async () => {
         host.callsOf('statusBar.update').some((call) => String((call as Record<string, unknown>).text).includes('加载中…')),
         true
       )
+      assert.deepEqual(host.callsOf('notifications.show'), [{ title: 'Multi-Repo Git', body: 'Branch has no upstream.' }])
+      assert.deepEqual(worker.refusals, [])
+
+      host.respond('notifications.show', () => {
+        throw hostError('unavailable', 'no notifications')
+      })
+      await worker.command('scm.syncParent')
+      assert.equal(host.callsOf('notifications.show').length, 2)
     } finally {
       await worker.deactivate()
     }
